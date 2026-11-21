@@ -608,6 +608,10 @@
                         @php
                             $pimpinanAtt = $agenda->pimpinan_attendance;
                             $notulisAtt = $agenda->notulis_attendance;
+                            $signer3Att = ! empty($config['signer3_user_id'])
+                                ? $attendances->firstWhere('user_id', (int) $config['signer3_user_id'])
+                                : null;
+                            $signer3Att?->setRelation('agenda', $agenda);
                             $showSigner3Initial = (bool) ($config['show_signer3'] ?? false);
 
                             $signatureSigners = [
@@ -634,8 +638,8 @@
                                     'nameId' => 'sheet-signer3-name',
                                     'nip' => ($config['signer3_nip'] ?? '') !== '' ? $config['signer3_nip'] : '-',
                                     'nipId' => 'sheet-signer3-nip',
-                                    'mark' => null,
-                                    'att' => null,
+                                    'mark' => $signer3Att?->signature_path,
+                                    'att' => $signer3Att,
                                     'customSigUrl' => $signer3SigUrl ?? null,
                                     'markId' => 'sheet-signer3-mark',
                                     'showMark' => $config['show_signer3_signature'] ?? false,

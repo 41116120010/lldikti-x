@@ -190,6 +190,7 @@ class ReportController extends Controller
                 'notulis.unit',
                 'units',
                 'invitedUsers.unit',
+                'attendances' => fn ($q) => $q->where('user_id', $user->id),
             ])
             ->withCount('attendances');
 
@@ -233,6 +234,7 @@ class ReportController extends Controller
             'units',
             'invitedUsers.unit',
             'documentations',
+            'attendances' => fn ($q) => $q->where('user_id', $request->user()?->id),
         ]);
         $agenda->loadCount('attendances');
 

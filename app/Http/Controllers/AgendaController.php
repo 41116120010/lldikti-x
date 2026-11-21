@@ -625,7 +625,10 @@ class AgendaController extends Controller
         if (! empty($config['signer3_user_id'])) {
             $signer3Att = $attendances->firstWhere('user_id', (int) $config['signer3_user_id']);
             if ($signer3Att && $signer3Att->signature_path) {
-                $signer3SigUrl = route('attendances.signature', $signer3Att);
+                $signer3Att->setRelation('agenda', $agenda);
+                if (Gate::allows('view', $signer3Att)) {
+                    $signer3SigUrl = route('attendances.signature', $signer3Att);
+                }
             }
         }
 

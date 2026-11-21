@@ -3,7 +3,10 @@
 namespace App\Services;
 
 use App\Models\Agenda;
+use App\Models\Attendance;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -143,8 +146,31 @@ class WordExportService
             }
         }
 
-        // Embed media into optimized base64 data URIs
-        $attendancesWithMedia = $agenda->attendances->map(function ($att) {
+        $currentUser = Auth::user();
+        $canViewAttendanceBiometrics = static function (?Attendance $att) use ($agenda, $currentUser): bool {
+            if (! $att) {
+                return false;
+            }
+
+            $att->setRelation('agenda', $agenda);
+
+            if (! $currentUser) {
+                return true;
+            }
+
+            return Gate::forUser($currentUser)->allows('view', $att);
+        };
+
+        // Embed media into optimized base64 data URIs (only when authorized by AttendancePolicy::view)
+        $attendancesWithMedia = $agenda->attendances->map(function ($att) use ($canViewAttendanceBiometrics) {
+            if (! $canViewAttendanceBiometrics($att)) {
+                return [
+                    'model' => $att,
+                    'sig_base64' => null,
+                    'selfie_base64' => null,
+                ];
+            }
+
             $sigBase64 = $this->encodeBiometricSignature($att->signature_path, "signature for attendance {$att->id}");
 
             $selfieBase64 = null;
@@ -164,13 +190,17 @@ class WordExportService
             ];
         });
 
-        // Pimpinan digital signature base64 (if attended)
+        // Pimpinan digital signature base64 (if attended and authorized)
         $pimpinanAtt = $agenda->pimpinan_attendance;
-        $pimpinanSigBase64 = $this->encodeBiometricSignature($pimpinanAtt?->signature_path, 'meeting leader signature');
+        $pimpinanSigBase64 = $canViewAttendanceBiometrics($pimpinanAtt)
+            ? $this->encodeBiometricSignature($pimpinanAtt?->signature_path, 'meeting leader signature')
+            : null;
 
-        // Notulis digital signature base64 (if attended)
+        // Notulis digital signature base64 (if attended and authorized)
         $notulisAtt = $agenda->notulis_attendance;
-        $notulisSigBase64 = $this->encodeBiometricSignature($notulisAtt?->signature_path, 'minute taker signature');
+        $notulisSigBase64 = $canViewAttendanceBiometrics($notulisAtt)
+            ? $this->encodeBiometricSignature($notulisAtt?->signature_path, 'minute taker signature')
+            : null;
 
         // Third signer digital signature base64 (if assigned to an attended ASN and enabled)
         $signer3SigBase64 = null;
