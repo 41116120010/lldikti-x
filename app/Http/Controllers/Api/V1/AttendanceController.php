@@ -35,6 +35,7 @@ class AttendanceController extends Controller
                 'pimpinan.unit',
                 'notulis.unit',
                 'units',
+                'invitedUsers' => fn ($q) => $q->where('users.id', $user->id),
                 'attendances' => fn ($q) => $q->where('user_id', $user->id),
             ])
             ->withCount('attendances')
@@ -298,7 +299,7 @@ class AttendanceController extends Controller
         $attendances = $query->latest('signed_at')->paginate($perPage);
 
         // 5. Kalkulasi Agregat Telemetri Summary
-        $eligibleAgendasQuery = Agenda::visibleTo($user)->where('status', 'completed');
+        $eligibleAgendasQuery = Agenda::whereUserEligible($user)->where('status', 'completed');
         if ($periodStartDate && $periodEndDate) {
             $eligibleAgendasQuery->whereBetween('waktu_mulai', [$periodStartDate, $periodEndDate]);
         } elseif ($periodStartDate) {
@@ -381,21 +382,21 @@ class AttendanceController extends Controller
 
             if ($agenda->target_type === 'selected_users') {
                 $invitedUserIds = $agenda->invitedUsers()->pluck('users.id')->toArray();
-                if ($agenda->pimpinan_id) {
-                    $invitedUserIds[] = $agenda->pimpinan_id;
+                if ($effectivePimpinanId = $agenda->effectivePimpinanId()) {
+                    $invitedUserIds[] = $effectivePimpinanId;
                 }
-                if ($agenda->notulis_id) {
-                    $invitedUserIds[] = $agenda->notulis_id;
+                if ($effectiveNotulisId = $agenda->effectiveNotulisId()) {
+                    $invitedUserIds[] = $effectiveNotulisId;
                 }
                 $unattendedQuery->whereIn('id', array_unique($invitedUserIds));
             } elseif (! $agenda->is_all_units && $agenda->target_type !== 'all_units') {
                 $unitIds = $agenda->units()->pluck('units.id');
                 $extraUserIds = $agenda->invitedUsers()->pluck('users.id')->toArray();
-                if ($agenda->pimpinan_id) {
-                    $extraUserIds[] = $agenda->pimpinan_id;
+                if ($effectivePimpinanId = $agenda->effectivePimpinanId()) {
+                    $extraUserIds[] = $effectivePimpinanId;
                 }
-                if ($agenda->notulis_id) {
-                    $extraUserIds[] = $agenda->notulis_id;
+                if ($effectiveNotulisId = $agenda->effectiveNotulisId()) {
+                    $extraUserIds[] = $effectiveNotulisId;
                 }
                 $extraUserIds = array_values(array_unique(array_filter($extraUserIds)));
 

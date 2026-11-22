@@ -4,6 +4,13 @@
     $canAddParticipants = ! $isAllUnitsTarget && $viewer && $viewer->can('manageParticipants', $agenda);
     $invitedList = $agenda->invitedUsers ?? collect();
     $alreadyInvitedIds = $invitedList->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+    $effectivePimpinanId = $agenda->effectivePimpinanId();
+    $effectiveNotulisId = $agenda->effectiveNotulisId();
+    $selectedUsersDisplay = collect($invitedList)
+        ->concat(array_filter([$agenda->effective_pimpinan, $agenda->effective_notulis]))
+        ->filter()
+        ->unique('id')
+        ->values();
 @endphp
 
 <div class="panel">
@@ -30,18 +37,28 @@
                         <span>Khusus Pegawai ASN Tertentu</span>
                     </div>
                     <span class="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-white text-slate-900 border border-slate-300 shadow-2xs">
-                        {{ $invitedList->count() }} Pegawai
+                        {{ $selectedUsersDisplay->count() }} Pegawai
                     </span>
                 </div>
                 <div class="text-[11px] text-slate-600 font-semibold">Daftar Pegawai yang Diundang:</div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
-                    @forelse($invitedList as $u)
-                        @php $isSelf = $viewer && (int) $u->id === (int) $viewer->id; @endphp
+                    @forelse($selectedUsersDisplay as $u)
+                        @php
+                            $isSelf = $viewer && (int) $u->id === (int) $viewer->id;
+                            $isPimpinan = $effectivePimpinanId !== null && (int) $u->id === $effectivePimpinanId;
+                            $isNotulis = $effectiveNotulisId !== null && (int) $u->id === $effectiveNotulisId;
+                        @endphp
                         <div class="p-2 border rounded-lg text-xs {{ $isSelf ? 'border-blue-300 bg-blue-50/50' : 'bg-slate-50 border-slate-200' }}">
-                            <div class="font-bold text-slate-900 truncate flex items-center gap-1.5">
+                            <div class="font-bold text-slate-900 truncate flex items-center gap-1.5 flex-wrap">
                                 <span class="truncate">{{ $u->name }}</span>
                                 @if($isSelf)
                                     <span class="text-[10px] font-bold text-blue-900 bg-blue-100 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">Anda</span>
+                                @endif
+                                @if($isPimpinan)
+                                    <span class="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-200 px-1.5 py-0.5 rounded shrink-0">Pemimpin Rapat</span>
+                                @endif
+                                @if($isNotulis)
+                                    <span class="text-[10px] font-bold text-emerald-900 bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 rounded shrink-0">Notulis</span>
                                 @endif
                             </div>
                             <div class="text-[10px] text-slate-500 font-mono truncate">

@@ -14,8 +14,8 @@ class SelectedUsersAgendaTest extends TestCase
 {
     public function test_admin_can_create_agenda_targeted_to_selected_users(): void
     {
-        $admin = User::where('role', 'administrator')->first();
-        $staffMembers = User::where('role', 'staff')->take(2)->get();
+        $admin = User::where('role', 'administrator')->where('is_active', true)->first();
+        $staffMembers = User::where('role', 'staff')->where('is_active', true)->take(2)->get();
 
         if ($staffMembers->count() < 2) {
             $this->markTestSkipped('Dibutuhkan minimal 2 akun staf untuk pengujian.');
@@ -76,8 +76,8 @@ class SelectedUsersAgendaTest extends TestCase
 
     public function test_visibility_scoping_for_selected_users_agenda(): void
     {
-        $admin = User::where('role', 'administrator')->first();
-        $staffMembers = User::where('role', 'staff')->take(3)->get();
+        $admin = User::where('role', 'administrator')->where('is_active', true)->first();
+        $staffMembers = User::where('role', 'staff')->where('is_active', true)->take(3)->get();
 
         if ($staffMembers->count() < 3) {
             $this->markTestSkipped('Dibutuhkan minimal 3 akun staf untuk pengujian visibilitas.');

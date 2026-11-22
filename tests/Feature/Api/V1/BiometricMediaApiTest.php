@@ -523,6 +523,8 @@ class BiometricMediaApiTest extends TestCase
 
         $agenda = Agenda::create([
             'created_by' => $creatorAdmin->id,
+            'pimpinan_id' => $unattendedStaff->id,
+            'notulis_id' => $unattendedStaff->id,
             'judul_rapat' => 'Rapat Unattended Flags ' . uniqid(),
             'slug' => 'rapat-unattended-flags-' . uniqid(),
             'jenis_rapat' => 'koordinasi',

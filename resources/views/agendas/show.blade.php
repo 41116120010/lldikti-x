@@ -242,7 +242,7 @@
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
                         <span>Anda Sudah Hadir</span>
                     </a>
-                @elseif($agenda->status === 'ongoing')
+                @elseif($agenda->status === 'ongoing' && $agenda->isUserEligible($currentUser ?? Auth::user()))
                     <a href="{{ route('attendances.create', $agenda) }}" class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 shadow-sm transition" title="Isi Presensi Kehadiran Anda pada Rapat Ini">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
                         <span>Isi Presensi Saya</span>
@@ -302,7 +302,7 @@
                             <h3 class="font-bold text-slate-900 text-sm">Peserta Hadir</h3>
                         </div>
                         <span class="text-xs font-bold text-slate-900 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
-                            {{ $attendances->total() }} / {{ $attendances->total() }}
+                            {{ $agenda->total_attended }} / {{ $agenda->total_invited }}
                         </span>
                     </div>
 
@@ -311,10 +311,10 @@
                         <div class="flex items-center gap-2">
                             <span class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold bg-slate-900 text-white">
                                 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                                Hadir: {{ $attendances->total() }}
+                                Hadir: {{ $agenda->total_attended }}
                             </span>
-                            <span class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">
-                                Absen: 0
+                            <span class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                                Belum Hadir: {{ $agenda->unattended_count }}
                             </span>
                         </div>
 

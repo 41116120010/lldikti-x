@@ -1192,7 +1192,7 @@ class AgendaManagementTest extends TestCase
         $this->assertTrue($agenda->invitedUsers->contains('id', $extraStaff->id));
         $this->assertTrue($agenda->isUserEligible($extraStaff));
         $this->assertSame(
-            $unitA->users()->where('is_active', true)->count() + 2, // + pimpinan & extraStaff in unitB
+            $unitA->users()->where('is_active', true)->count() + 3, // + pimpinan, creator as effective notulis, & extraStaff in unitB
             $agenda->total_invited
         );
     }

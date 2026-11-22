@@ -62,11 +62,13 @@
                                         Bukti
                                     </a>
                                 @endif
-                            @else
+                            @elseif($agenda->isUserEligible($user))
                                 <a href="{{ route('attendances.create', $agenda) }}" class="button small flex items-center gap-1.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-bold shadow-xs">
                                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
                                     <span>Presensi Sekarang</span>
                                 </a>
+                            @else
+                                <span class="text-xs text-slate-500 font-medium italic">Bukan peserta undangan</span>
                             @endif
                         </div>
                     </x-slot:footer>

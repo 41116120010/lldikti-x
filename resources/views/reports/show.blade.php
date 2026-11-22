@@ -186,6 +186,15 @@
                 </div>
                 <div class="p-5">
                     @if($agenda->target_type === 'selected_users')
+                        @php
+                            $effectivePimpinanId = $agenda->effectivePimpinanId();
+                            $effectiveNotulisId = $agenda->effectiveNotulisId();
+                            $selectedUsersDisplay = collect($agenda->invitedUsers ?? [])
+                                ->concat(array_filter([$agenda->effective_pimpinan, $agenda->effective_notulis]))
+                                ->filter()
+                                ->unique('id')
+                                ->values();
+                        @endphp
                         <div class="space-y-3">
                             <div class="p-3 bg-slate-100 border border-slate-300 rounded-xl text-xs text-slate-900 font-bold flex items-center justify-between">
                                 <div class="flex items-center gap-2">
@@ -193,14 +202,26 @@
                                     <span>Khusus Pegawai ASN Tertentu</span>
                                 </div>
                                 <span class="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-white text-slate-900 border border-slate-300 shadow-2xs">
-                                    {{ $agenda->invitedUsers->count() }} Pegawai
+                                    {{ $selectedUsersDisplay->count() }} Pegawai
                                 </span>
                             </div>
                             <div class="text-[11px] text-slate-600 font-semibold">Daftar Pegawai yang Diundang:</div>
                             <div class="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto pr-1">
-                                @forelse($agenda->invitedUsers as $u)
+                                @forelse($selectedUsersDisplay as $u)
+                                    @php
+                                        $isPimpinan = $effectivePimpinanId !== null && (int) $u->id === $effectivePimpinanId;
+                                        $isNotulis = $effectiveNotulisId !== null && (int) $u->id === $effectiveNotulisId;
+                                    @endphp
                                     <div class="p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
-                                        <div class="font-bold text-slate-900 truncate">{{ $u->name }}</div>
+                                        <div class="font-bold text-slate-900 truncate flex items-center gap-1.5 flex-wrap">
+                                            <span class="truncate">{{ $u->name }}</span>
+                                            @if($isPimpinan)
+                                                <span class="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-200 px-1.5 py-0.5 rounded shrink-0">Pemimpin Rapat</span>
+                                            @endif
+                                            @if($isNotulis)
+                                                <span class="text-[10px] font-bold text-emerald-900 bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 rounded shrink-0">Notulis</span>
+                                            @endif
+                                        </div>
                                         <div class="text-[10px] text-slate-500 font-mono truncate">
                                             NIP: {{ $u->nip ?? '-' }} &bull; {{ $u->unit?->kode_unit ?? 'Pusat' }}
                                         </div>

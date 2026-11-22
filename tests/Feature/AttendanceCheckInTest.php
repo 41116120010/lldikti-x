@@ -86,9 +86,11 @@ class AttendanceCheckInTest extends TestCase
     {
         $unitKlb = Unit::where('kode_unit', 'POKJA-KLB')->first();
         $staffAkm = User::whereHas('unit', fn($q) => $q->where('kode_unit', 'POKJA-AKM'))->firstOrFail(); // staff in POKJA-AKM
+        $creatorKlb = User::where('unit_id', $unitKlb->id)->first()
+            ?? User::where('role', 'administrator')->firstOrFail();
 
         $agendaKlb = Agenda::create([
-            'created_by' => $staffAkm->id,
+            'created_by' => $creatorKlb->id,
             'judul_rapat' => 'Rapat Terbatas Khusus KLB ' . uniqid(),
             'slug' => 'rapat-klb-' . uniqid(),
             'jenis_rapat' => 'terbatas',

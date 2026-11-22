@@ -190,6 +190,7 @@ class AgendaService
             $newCircularPath = $suratEdaran->store('circulars', 'public');
         }
 
+        $wasSelectedUsers = $agenda->target_type === 'selected_users';
         $targetType = $validated['target_type'] ?? ($isAllUnits ? 'all_units' : (!empty($validated['user_ids']) ? 'selected_users' : 'selected_units'));
         $effectiveIsAllUnits = ($targetType === 'all_units');
 
@@ -206,6 +207,7 @@ class AgendaService
                     $suratEdaran,
                     $targetSuratType,
                     $wasDigital,
+                    $wasSelectedUsers,
                     $oldCircularPath,
                     $oldCustomLogoPath,
                     $oldUnitIds,
@@ -223,6 +225,7 @@ class AgendaService
                         $suratEdaran,
                         $targetSuratType,
                         $wasDigital,
+                        $wasSelectedUsers,
                         $oldCircularPath,
                         $oldCustomLogoPath,
                         $oldUnitIds,
@@ -307,12 +310,17 @@ class AgendaService
                             $unitIds = $validated['unit_ids'] ?? ($validated['units'] ?? []);
                             $agenda->units()->sync($unitIds);
                             $newUnitIds = collect($unitIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
-                            $newUserIds = $agenda->invitedUsers()
-                                ->pluck('users.id')
-                                ->map(fn ($id) => (int) $id)
-                                ->sort()
-                                ->values()
-                                ->all();
+                            if ($wasSelectedUsers) {
+                                $agenda->invitedUsers()->sync([]);
+                                $newUserIds = [];
+                            } else {
+                                $newUserIds = $agenda->invitedUsers()
+                                    ->pluck('users.id')
+                                    ->map(fn ($id) => (int) $id)
+                                    ->sort()
+                                    ->values()
+                                    ->all();
+                            }
                         }
 
                         if ($targetSuratType === 'digital') {
@@ -603,7 +611,9 @@ class AgendaService
             throw new \DomainException('Pilih minimal satu pegawai ASN aktif untuk ditambahkan sebagai peserta rapat.');
         }
 
-        return DB::transaction(function () use ($agenda, $activeUserIds, $actor) {
+        $digitalCacheToDelete = null;
+
+        $result = DB::transaction(function () use ($agenda, $activeUserIds, $actor, &$digitalCacheToDelete) {
             /** @var Agenda $locked */
             $locked = Agenda::query()
                 ->whereKey($agenda->getKey())
@@ -614,6 +624,14 @@ class AgendaService
             $newlyAddedIds = array_values(array_diff($activeUserIds, $existingIds));
 
             $locked->invitedUsers()->syncWithoutDetaching($activeUserIds);
+
+            $cachedDigitalPath = "surat_edaran/surat_digital_{$locked->id}.pdf";
+            if ($newlyAddedIds !== [] && $locked->is_surat_edaran_digital) {
+                $locked->touch();
+                if ($locked->surat_edaran_path === $cachedDigitalPath || Storage::disk('public')->exists($cachedDigitalPath)) {
+                    $digitalCacheToDelete = $cachedDigitalPath;
+                }
+            }
 
             $addedCount = count($newlyAddedIds);
             ActivityLogger::log(
@@ -630,6 +648,12 @@ class AgendaService
 
             return $locked->fresh(['creator.unit', 'pimpinan.unit', 'notulis.unit', 'units', 'invitedUsers.unit']);
         });
+
+        if ($digitalCacheToDelete !== null && Storage::disk('public')->exists($digitalCacheToDelete)) {
+            Storage::disk('public')->delete($digitalCacheToDelete);
+        }
+
+        return $result;
     }
 
     /**

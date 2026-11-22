@@ -76,7 +76,7 @@
                     </a>
                 @endcan
 
-                @if($agenda->status === 'ongoing')
+                @if($agenda->status === 'ongoing' && ($myAttendance || $agenda->isUserEligible($currentUser ?? Auth::user())))
                     @if($myAttendance)
                         <span class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 shadow-sm">
                             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
@@ -313,7 +313,7 @@
                             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                             <span>Lihat Bukti Presensi Digital</span>
                         </a>
-                    @elseif($agenda->status === 'ongoing')
+                    @elseif($agenda->status === 'ongoing' && $agenda->isUserEligible($currentUser ?? Auth::user()))
                         <div class="p-4 bg-amber-50 border border-amber-300 rounded-xl space-y-2">
                             <div class="text-xs font-bold text-amber-950">
                                 Sesi Presensi Sedang Dibuka
@@ -328,7 +328,9 @@
                         </a>
                     @else
                         <div class="p-4 bg-slate-50 border border-slate-200 rounded-xl text-center text-xs text-slate-600 font-medium">
-                            @if($agenda->status === 'scheduled')
+                            @if($agenda->status === 'ongoing')
+                                Anda bukan peserta wajib hadir pada agenda rapat ini.
+                            @elseif($agenda->status === 'scheduled')
                                 Sesi presensi belum dibuka oleh penyelenggara rapat.
                             @else
                                 Sesi presensi untuk rapat ini telah ditutup.

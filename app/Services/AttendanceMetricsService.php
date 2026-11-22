@@ -34,7 +34,7 @@ class AttendanceMetricsService
         $totalActiveUsers = User::where('is_active', true)->count();
         $completedAgendas = Agenda::query()
             ->where('status', 'completed')
-            ->select(['id', 'target_type', 'is_all_units', 'pimpinan_id', 'notulis_id'])
+            ->select(['id', 'target_type', 'is_all_units', 'created_by', 'pimpinan_id', 'notulis_id'])
             ->get();
 
         $completedCount = $completedAgendas->count();
@@ -93,11 +93,23 @@ class AttendanceMetricsService
                 $q->where('is_all_units', true)
                     ->orWhere('target_type', 'all_units')
                     ->orWhereHas('units', fn ($uq) => $uq->where('units.id', $unitId))
-                    ->orWhereIn('pimpinan_id', $activeUnitUserIds)
-                    ->orWhereIn('notulis_id', $activeUnitUserIds)
+                    ->orWhere(function ($pq) use ($activeUnitUserIds) {
+                        $pq->whereIn('pimpinan_id', $activeUnitUserIds)
+                            ->orWhere(function ($fpq) use ($activeUnitUserIds) {
+                                $fpq->whereNull('pimpinan_id')
+                                    ->whereIn('created_by', $activeUnitUserIds);
+                            });
+                    })
+                    ->orWhere(function ($nq) use ($activeUnitUserIds) {
+                        $nq->whereIn('notulis_id', $activeUnitUserIds)
+                            ->orWhere(function ($fnq) use ($activeUnitUserIds) {
+                                $fnq->whereNull('notulis_id')
+                                    ->whereIn('created_by', $activeUnitUserIds);
+                            });
+                    })
                     ->orWhereHas('invitedUsers', fn ($iq) => $iq->whereIn('users.id', $activeUnitUserIds));
             })
-            ->select(['id', 'target_type', 'is_all_units', 'pimpinan_id', 'notulis_id'])
+            ->select(['id', 'target_type', 'is_all_units', 'created_by', 'pimpinan_id', 'notulis_id'])
             ->with([
                 'units:id',
                 'invitedUsers' => fn ($iq) => $iq->whereIn('users.id', $activeUnitUserIds)->select('users.id'),
@@ -129,11 +141,11 @@ class AttendanceMetricsService
                         $eligibleInUnit[$invited->id] = true;
                     }
                 }
-                if ($agenda->pimpinan_id && isset($activeUnitUserMap[(int) $agenda->pimpinan_id])) {
-                    $eligibleInUnit[(int) $agenda->pimpinan_id] = true;
+                if (($effectivePimpinanId = $agenda->effectivePimpinanId()) && isset($activeUnitUserMap[$effectivePimpinanId])) {
+                    $eligibleInUnit[$effectivePimpinanId] = true;
                 }
-                if ($agenda->notulis_id && isset($activeUnitUserMap[(int) $agenda->notulis_id])) {
-                    $eligibleInUnit[(int) $agenda->notulis_id] = true;
+                if (($effectiveNotulisId = $agenda->effectiveNotulisId()) && isset($activeUnitUserMap[$effectiveNotulisId])) {
+                    $eligibleInUnit[$effectiveNotulisId] = true;
                 }
                 $expected += count($eligibleInUnit);
 
@@ -143,14 +155,19 @@ class AttendanceMetricsService
             if ($agenda->units->contains('id', $unitId)) {
                 $expected += $activeUnitUsersCount;
             } else {
-                $eligibleRolesInUnit = [];
-                if ($agenda->pimpinan_id && isset($activeUnitUserMap[(int) $agenda->pimpinan_id])) {
-                    $eligibleRolesInUnit[(int) $agenda->pimpinan_id] = true;
+                $eligibleInUnit = [];
+                foreach ($agenda->invitedUsers as $invited) {
+                    if (isset($activeUnitUserMap[$invited->id])) {
+                        $eligibleInUnit[$invited->id] = true;
+                    }
                 }
-                if ($agenda->notulis_id && isset($activeUnitUserMap[(int) $agenda->notulis_id])) {
-                    $eligibleRolesInUnit[(int) $agenda->notulis_id] = true;
+                if (($effectivePimpinanId = $agenda->effectivePimpinanId()) && isset($activeUnitUserMap[$effectivePimpinanId])) {
+                    $eligibleInUnit[$effectivePimpinanId] = true;
                 }
-                $expected += count($eligibleRolesInUnit);
+                if (($effectiveNotulisId = $agenda->effectiveNotulisId()) && isset($activeUnitUserMap[$effectiveNotulisId])) {
+                    $eligibleInUnit[$effectiveNotulisId] = true;
+                }
+                $expected += count($eligibleInUnit);
             }
         }
 
@@ -175,27 +192,8 @@ class AttendanceMetricsService
      */
     private static function forStaff(User $user): array
     {
-        $eligibleAgendaIds = Agenda::query()
+        $eligibleAgendaIds = Agenda::whereUserEligible($user)
             ->where('status', 'completed')
-            ->where(function ($q) use ($user) {
-                $q->where('is_all_units', true)
-                    ->orWhere('target_type', 'all_units')
-                    ->orWhere('pimpinan_id', $user->id)
-                    ->orWhere('notulis_id', $user->id)
-                    ->orWhere(function ($sq) use ($user) {
-                        $sq->where('target_type', 'selected_users')
-                            ->whereHas('invitedUsers', fn ($iq) => $iq->where('users.id', $user->id));
-                    });
-
-                if ($user->unit_id) {
-                    $q->orWhere(function ($uq) use ($user) {
-                        $uq->where(function ($tq) {
-                            $tq->whereNull('target_type')
-                                ->orWhere('target_type', '!=', 'selected_users');
-                        })->whereHas('units', fn ($rel) => $rel->where('units.id', $user->unit_id));
-                    });
-                }
-            })
             ->pluck('id')
             ->all();
 

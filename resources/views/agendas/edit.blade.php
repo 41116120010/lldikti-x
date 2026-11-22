@@ -329,7 +329,12 @@
                                     class="w-4 h-4 accent-slate-950 rounded asn-checkbox shrink-0"
                                 >
                                 <div class="min-w-0 flex-1">
-                                    <div class="font-bold text-slate-900 truncate">{{ $u->name }}</div>
+                                    <div class="font-bold text-slate-900 truncate flex items-center gap-1.5">
+                                        <span class="truncate">{{ $u->name }}</span>
+                                        @if((int) $u->id === (int) Auth::id())
+                                            <span class="text-[10px] font-bold text-blue-900 bg-blue-100 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">Anda</span>
+                                        @endif
+                                    </div>
                                     <div class="text-[10px] text-slate-500 font-mono truncate">
                                         NIP: {{ $u->nip ?? '-' }} &bull; {{ $u->unit?->kode_unit ?? 'Umum' }}
                                     </div>

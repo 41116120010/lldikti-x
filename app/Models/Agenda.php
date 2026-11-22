@@ -59,6 +59,11 @@ class Agenda extends Model
      */
     protected ?int $preloadedTotalInvited = null;
 
+    /**
+     * Request-scoped preloaded count for invited attendees to keep unattended/rate math consistent without N+1 queries.
+     */
+    private ?int $preloadedInvitedAttended = null;
+
     protected function casts(): array
     {
         return [
@@ -348,10 +353,12 @@ class Agenda extends Model
             return true;
         }
 
-        // Penugasan Individu: Pemimpin Rapat dan Notulis selalu memenuhi syarat hadir
+        // Penugasan Individu: Pemimpin Rapat dan Notulis (termasuk fallback ke pembuat agenda bila belum didelegasikan) selalu memenuhi syarat hadir
+        $effectivePimpinanId = $this->effectivePimpinanId();
+        $effectiveNotulisId = $this->effectiveNotulisId();
         if (
-            ($this->pimpinan_id !== null && (int) $this->pimpinan_id === (int) $user->id) ||
-            ($this->notulis_id !== null && (int) $this->notulis_id === (int) $user->id)
+            ($effectivePimpinanId !== null && $effectivePimpinanId === (int) $user->id) ||
+            ($effectiveNotulisId !== null && $effectiveNotulisId === (int) $user->id)
         ) {
             return true;
         }
@@ -1049,13 +1056,51 @@ class Agenda extends Model
 
         if ($allUnitsAgendas !== []) {
             $activeUserCount = User::where('is_active', true)->count();
+            $allUnitsAgendaIds = array_map(fn (self $agenda) => $agenda->id, $allUnitsAgendas);
+            $allUnitsAttendedCounts = DB::table('attendances')
+                ->join('users', 'users.id', '=', 'attendances.user_id')
+                ->whereIn('attendances.agenda_id', $allUnitsAgendaIds)
+                ->where('users.is_active', true)
+                ->selectRaw('attendances.agenda_id, COUNT(DISTINCT attendances.user_id) AS cnt')
+                ->groupBy('attendances.agenda_id')
+                ->pluck('cnt', 'agenda_id');
+
             foreach ($allUnitsAgendas as $agenda) {
                 $agenda->setPreloadedTotalInvited($activeUserCount);
+                $agenda->setPreloadedInvitedAttended((int) ($allUnitsAttendedCounts[$agenda->id] ?? 0));
             }
         }
 
         if ($selectedUserAgendas !== []) {
             $selectedUserAgendaIds = array_map(fn (self $agenda) => $agenda->id, $selectedUserAgendas);
+
+            $pivotAttendedSub = DB::table('agenda_users')
+                ->whereIn('agenda_id', $selectedUserAgendaIds)
+                ->select('agenda_id', 'user_id');
+            $pimpinanAttendedSub = DB::table('agendas')
+                ->whereIn('id', $selectedUserAgendaIds)
+                ->whereRaw('COALESCE(pimpinan_id, created_by) IS NOT NULL')
+                ->selectRaw('id AS agenda_id, COALESCE(pimpinan_id, created_by) AS user_id');
+            $notulisAttendedSub = DB::table('agendas')
+                ->whereIn('id', $selectedUserAgendaIds)
+                ->whereRaw('COALESCE(notulis_id, created_by) IS NOT NULL')
+                ->selectRaw('id AS agenda_id, COALESCE(notulis_id, created_by) AS user_id');
+            $eligibleSelectedUnion = $pivotAttendedSub
+                ->union($pimpinanAttendedSub)
+                ->union($notulisAttendedSub);
+
+            $selectedUsersAttendedCounts = DB::table('attendances')
+                ->joinSub($eligibleSelectedUnion, 'eligible', function ($join) {
+                    $join->on('eligible.agenda_id', '=', 'attendances.agenda_id')
+                        ->on('eligible.user_id', '=', 'attendances.user_id');
+                })
+                ->selectRaw('attendances.agenda_id, COUNT(DISTINCT attendances.user_id) AS cnt')
+                ->groupBy('attendances.agenda_id')
+                ->pluck('cnt', 'agenda_id');
+
+            foreach ($selectedUserAgendas as $agenda) {
+                $agenda->setPreloadedInvitedAttended((int) ($selectedUsersAttendedCounts[$agenda->id] ?? 0));
+            }
 
             $pivotSub = DB::table('agenda_users')
                 ->whereIn('agenda_id', $selectedUserAgendaIds)
@@ -1063,13 +1108,13 @@ class Agenda extends Model
 
             $pimpinanSub = DB::table('agendas')
                 ->whereIn('id', $selectedUserAgendaIds)
-                ->whereNotNull('pimpinan_id')
-                ->selectRaw('id AS agenda_id, pimpinan_id AS user_id');
+                ->whereRaw('COALESCE(pimpinan_id, created_by) IS NOT NULL')
+                ->selectRaw('id AS agenda_id, COALESCE(pimpinan_id, created_by) AS user_id');
 
             $notulisSub = DB::table('agendas')
                 ->whereIn('id', $selectedUserAgendaIds)
-                ->whereNotNull('notulis_id')
-                ->selectRaw('id AS agenda_id, notulis_id AS user_id');
+                ->whereRaw('COALESCE(notulis_id, created_by) IS NOT NULL')
+                ->selectRaw('id AS agenda_id, COALESCE(notulis_id, created_by) AS user_id');
 
             $unionQuery = $pivotSub->union($pimpinanSub)->union($notulisSub);
 
@@ -1099,15 +1144,49 @@ class Agenda extends Model
                 ->whereIn('agenda_id', $selectedUnitAgendaIds)
                 ->select('agenda_id', 'user_id');
 
+            $unitUsersAttendedSub = DB::table('agenda_units')
+                ->join('users', 'users.unit_id', '=', 'agenda_units.unit_id')
+                ->whereIn('agenda_units.agenda_id', $selectedUnitAgendaIds)
+                ->where('users.is_active', true)
+                ->selectRaw('agenda_units.agenda_id, users.id AS user_id');
+            $extraUsersAttendedSub = DB::table('agenda_users')
+                ->whereIn('agenda_id', $selectedUnitAgendaIds)
+                ->select('agenda_id', 'user_id');
+            $pimpinanUnitAttendedSub = DB::table('agendas')
+                ->whereIn('id', $selectedUnitAgendaIds)
+                ->whereRaw('COALESCE(pimpinan_id, created_by) IS NOT NULL')
+                ->selectRaw('id AS agenda_id, COALESCE(pimpinan_id, created_by) AS user_id');
+            $notulisUnitAttendedSub = DB::table('agendas')
+                ->whereIn('id', $selectedUnitAgendaIds)
+                ->whereRaw('COALESCE(notulis_id, created_by) IS NOT NULL')
+                ->selectRaw('id AS agenda_id, COALESCE(notulis_id, created_by) AS user_id');
+            $eligibleUnitUnion = $unitUsersAttendedSub
+                ->union($extraUsersAttendedSub)
+                ->union($pimpinanUnitAttendedSub)
+                ->union($notulisUnitAttendedSub);
+
+            $selectedUnitsAttendedCounts = DB::table('attendances')
+                ->joinSub($eligibleUnitUnion, 'eligible', function ($join) {
+                    $join->on('eligible.agenda_id', '=', 'attendances.agenda_id')
+                        ->on('eligible.user_id', '=', 'attendances.user_id');
+                })
+                ->selectRaw('attendances.agenda_id, COUNT(DISTINCT attendances.user_id) AS cnt')
+                ->groupBy('attendances.agenda_id')
+                ->pluck('cnt', 'agenda_id');
+
+            foreach ($selectedUnitAgendas as $agenda) {
+                $agenda->setPreloadedInvitedAttended((int) ($selectedUnitsAttendedCounts[$agenda->id] ?? 0));
+            }
+
             $pimpinanUnitSub = DB::table('agendas')
                 ->whereIn('id', $selectedUnitAgendaIds)
-                ->whereNotNull('pimpinan_id')
-                ->selectRaw('id AS agenda_id, pimpinan_id AS user_id');
+                ->whereRaw('COALESCE(pimpinan_id, created_by) IS NOT NULL')
+                ->selectRaw('id AS agenda_id, COALESCE(pimpinan_id, created_by) AS user_id');
 
             $notulisUnitSub = DB::table('agendas')
                 ->whereIn('id', $selectedUnitAgendaIds)
-                ->whereNotNull('notulis_id')
-                ->selectRaw('id AS agenda_id, notulis_id AS user_id');
+                ->whereRaw('COALESCE(notulis_id, created_by) IS NOT NULL')
+                ->selectRaw('id AS agenda_id, COALESCE(notulis_id, created_by) AS user_id');
 
             $unitUnionQuery = $unitUsersSub->union($adHocSub)->union($pimpinanUnitSub)->union($notulisUnitSub);
 
@@ -1143,11 +1222,11 @@ class Agenda extends Model
                 ? $this->invitedUsers->pluck('id')->all()
                 : $this->invitedUsers()->pluck('users.id')->all();
 
-            if ($this->pimpinan_id) {
-                $invitedIds[] = (int) $this->pimpinan_id;
+            if ($effectivePimpinanId = $this->effectivePimpinanId()) {
+                $invitedIds[] = $effectivePimpinanId;
             }
-            if ($this->notulis_id) {
-                $invitedIds[] = (int) $this->notulis_id;
+            if ($effectiveNotulisId = $this->effectiveNotulisId()) {
+                $invitedIds[] = $effectiveNotulisId;
             }
 
             $uniqueIds = array_values(array_unique(array_filter($invitedIds)));
@@ -1163,11 +1242,11 @@ class Agenda extends Model
             ? $this->invitedUsers->pluck('id')->all()
             : $this->invitedUsers()->pluck('users.id')->all();
 
-        if ($this->pimpinan_id) {
-            $extraUserIds[] = (int) $this->pimpinan_id;
+        if ($effectivePimpinanId = $this->effectivePimpinanId()) {
+            $extraUserIds[] = $effectivePimpinanId;
         }
-        if ($this->notulis_id) {
-            $extraUserIds[] = (int) $this->notulis_id;
+        if ($effectiveNotulisId = $this->effectiveNotulisId()) {
+            $extraUserIds[] = $effectiveNotulisId;
         }
 
         $uniqueExtraIds = array_values(array_unique(array_filter($extraUserIds)));
@@ -1197,12 +1276,135 @@ class Agenda extends Model
         return (int) ($this->attendances_count ?? ($this->relationLoaded('attendances') ? $this->attendances->count() : $this->attendances()->count()));
     }
 
+    public function effectivePimpinanId(): ?int
+    {
+        $id = $this->pimpinan_id ?? $this->created_by;
+
+        return $id !== null ? (int) $id : null;
+    }
+
+    public function effectiveNotulisId(): ?int
+    {
+        $id = $this->notulis_id ?? $this->created_by;
+
+        return $id !== null ? (int) $id : null;
+    }
+
+    /**
+     * Scope agendas where the given user is genuinely eligible to attend (Opsi A).
+     */
+    public function scopeWhereUserEligible(Builder $query, User $user): Builder
+    {
+        $userId = (int) $user->id;
+        $unitId = $user->unit_id;
+
+        return $query->where(function (Builder $q) use ($userId, $unitId) {
+            $q->where('is_all_units', true)
+                ->orWhere('target_type', 'all_units')
+                ->orWhereRaw('COALESCE(pimpinan_id, created_by) = ?', [$userId])
+                ->orWhereRaw('COALESCE(notulis_id, created_by) = ?', [$userId])
+                ->orWhereHas('invitedUsers', fn (Builder $iq) => $iq->where('users.id', $userId));
+
+            if ($unitId) {
+                $q->orWhere(function (Builder $uq) use ($unitId) {
+                    $uq->where(function (Builder $tq) {
+                        $tq->whereNull('target_type')
+                            ->orWhere('target_type', 'selected_units');
+                    })->whereHas('units', fn (Builder $u) => $u->where('units.id', $unitId));
+                });
+            }
+        });
+    }
+
+    public function setPreloadedInvitedAttended(?int $count): void
+    {
+        $this->preloadedInvitedAttended = $count;
+    }
+
+    public function invitedAttendedCount(): int
+    {
+        if ($this->preloadedInvitedAttended !== null) {
+            return $this->preloadedInvitedAttended;
+        }
+
+        if ($this->is_all_units || $this->target_type === 'all_units') {
+            return (int) DB::table('attendances')
+                ->join('users', 'users.id', '=', 'attendances.user_id')
+                ->where('attendances.agenda_id', $this->id)
+                ->where('users.is_active', true)
+                ->distinct()
+                ->count('attendances.user_id');
+        }
+
+        if ($this->target_type === 'selected_users') {
+            $invitedIds = $this->relationLoaded('invitedUsers')
+                ? $this->invitedUsers->pluck('id')->all()
+                : $this->invitedUsers()->pluck('users.id')->all();
+
+            if ($effectivePimpinanId = $this->effectivePimpinanId()) {
+                $invitedIds[] = $effectivePimpinanId;
+            }
+            if ($effectiveNotulisId = $this->effectiveNotulisId()) {
+                $invitedIds[] = $effectiveNotulisId;
+            }
+
+            $invitedIds = array_values(array_unique(array_map('intval', $invitedIds)));
+            if ($invitedIds === []) {
+                return 0;
+            }
+
+            return (int) DB::table('attendances')
+                ->where('agenda_id', $this->id)
+                ->whereIn('user_id', $invitedIds)
+                ->distinct()
+                ->count('user_id');
+        }
+
+        $unitIds = $this->relationLoaded('units')
+            ? $this->units->pluck('id')->all()
+            : $this->units()->pluck('units.id')->all();
+        $extraUserIds = $this->relationLoaded('invitedUsers')
+            ? $this->invitedUsers->pluck('id')->all()
+            : $this->invitedUsers()->pluck('users.id')->all();
+
+        if ($effectivePimpinanId = $this->effectivePimpinanId()) {
+            $extraUserIds[] = $effectivePimpinanId;
+        }
+        if ($effectiveNotulisId = $this->effectiveNotulisId()) {
+            $extraUserIds[] = $effectiveNotulisId;
+        }
+
+        $unitIds = array_values(array_unique(array_map('intval', $unitIds)));
+        $extraUserIds = array_values(array_unique(array_map('intval', $extraUserIds)));
+
+        if ($unitIds === [] && $extraUserIds === []) {
+            return 0;
+        }
+
+        return (int) DB::table('attendances')
+            ->join('users', 'users.id', '=', 'attendances.user_id')
+            ->where('attendances.agenda_id', $this->id)
+            ->where(function ($q) use ($unitIds, $extraUserIds) {
+                if ($unitIds !== []) {
+                    $q->where(function ($uq) use ($unitIds) {
+                        $uq->where('users.is_active', true)
+                            ->whereIn('users.unit_id', $unitIds);
+                    });
+                }
+                if ($extraUserIds !== []) {
+                    $q->orWhereIn('attendances.user_id', $extraUserIds);
+                }
+            })
+            ->distinct()
+            ->count('attendances.user_id');
+    }
+
     /**
      * Get total invited attendees who have not yet checked in.
      */
     public function getUnattendedCountAttribute(): int
     {
-        return max(0, $this->total_invited - $this->total_attended);
+        return max(0, $this->total_invited - $this->invitedAttendedCount());
     }
 
     /**
@@ -1212,7 +1414,7 @@ class Agenda extends Model
     {
         $invited = $this->total_invited;
 
-        return $invited > 0 ? round(min(($this->total_attended / $invited) * 100, 100.0), 1) : 0.0;
+        return $invited > 0 ? round(min(($this->invitedAttendedCount() / $invited) * 100, 100.0), 1) : 0.0;
     }
 
     /**

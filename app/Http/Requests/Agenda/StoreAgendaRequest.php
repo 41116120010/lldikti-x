@@ -111,8 +111,8 @@ class StoreAgendaRequest extends FormRequest
 
         return [
             'judul_rapat' => ['required', 'string', 'max:255'],
-            'pimpinan_id' => ['nullable', 'exists:users,id'],
-            'notulis_id' => ['nullable', 'exists:users,id'],
+            'pimpinan_id' => ['nullable', Rule::exists('users', 'id')->where('is_active', true)],
+            'notulis_id' => ['nullable', Rule::exists('users', 'id')->where('is_active', true)],
             // Free text by design — the suggestions are rendered as a datalist, not
             // enforced as an allowlist. See config/agenda.php.
             'jenis_rapat' => ['required', 'string', 'max:100'],
@@ -126,7 +126,7 @@ class StoreAgendaRequest extends FormRequest
             'unit_ids' => ['nullable', 'array', Rule::requiredIf(fn () => $this->input('target_type') === 'selected_units')],
             'unit_ids.*' => ['exists:units,id'],
             'user_ids' => ['nullable', 'array', Rule::requiredIf(fn () => $this->input('target_type') === 'selected_users')],
-            'user_ids.*' => ['exists:users,id'],
+            'user_ids.*' => ['integer', Rule::exists('users', 'id')->where('is_active', true)],
             'surat_edaran_type' => ['nullable', 'string', Rule::in(['upload', 'digital'])],
             'open_surat_edaran_after_save' => ['nullable', 'boolean'],
             'surat_edaran' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:5120'],

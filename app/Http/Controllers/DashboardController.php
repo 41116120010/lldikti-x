@@ -66,6 +66,7 @@ class DashboardController extends Controller
                 // lazy-loaded per row.
                 'creator.unit',
                 'units',
+                'invitedUsers' => fn ($q) => $q->where('users.id', $user->id),
                 'attendances' => fn ($q) => $q->where('user_id', $user->id),
             ])
             ->withCount('attendances')

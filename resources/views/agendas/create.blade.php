@@ -290,8 +290,13 @@
                     </div>
 
                     <!-- Daftar Pegawai ASN -->
+                    @php
+                        $creatorId = (int) ($currentUser->id ?? Auth::id());
+                        $defaultSelectedUserIds = session()->hasOldInput() ? (array) old('user_ids', []) : [$creatorId];
+                    @endphp
                     <div id="asn-list-container" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
                         @foreach($users as $u)
+                            @php $isCreatorSelf = (int) $u->id === $creatorId; @endphp
                             <label class="asn-item flex items-center gap-2.5 p-2 bg-white border border-slate-300 rounded-lg cursor-pointer hover:bg-slate-100 text-xs font-medium min-h-[44px]"
                                 data-id="{{ $u->id }}"
                                 data-name="{{ strtolower($u->name) }}"
@@ -302,12 +307,17 @@
                                     type="checkbox" 
                                     name="user_ids[]" 
                                     value="{{ $u->id }}" 
-                                    {{ in_array($u->id, old('user_ids', [])) ? 'checked' : '' }}
+                                    {{ in_array($u->id, $defaultSelectedUserIds) ? 'checked' : '' }}
                                     onchange="updateAsnCount()"
                                     class="w-4 h-4 accent-slate-950 rounded asn-checkbox shrink-0"
                                 >
                                 <div class="min-w-0 flex-1">
-                                    <div class="font-bold text-slate-900 truncate">{{ $u->name }}</div>
+                                    <div class="font-bold text-slate-900 truncate flex items-center gap-1.5">
+                                        <span class="truncate">{{ $u->name }}</span>
+                                        @if($isCreatorSelf)
+                                            <span class="text-[10px] font-bold text-blue-900 bg-blue-100 border border-blue-200 px-1.5 py-0.5 rounded shrink-0">Anda</span>
+                                        @endif
+                                    </div>
                                     <div class="text-[10px] text-slate-500 font-mono truncate">
                                         NIP: {{ $u->nip ?? '-' }} &bull; {{ $u->unit?->kode_unit ?? 'Umum' }}
                                     </div>
