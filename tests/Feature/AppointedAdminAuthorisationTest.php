@@ -3,29 +3,24 @@
 namespace Tests\Feature;
 
 use App\Models\Agenda;
+use App\Models\Unit;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Laravel\Sanctum\Sanctum;
 use RuntimeException;
 use Tests\TestCase;
 
 /**
- * Pins the "appointed during a live meeting" authorisation rule.
+ * Pins the "appointed during a live meeting" authorisation rules.
  *
  * An admin unit who is neither the organiser nor a colleague from the hosting unit
- * still gets operational control over a meeting that is under way, but only while
- * the meeting names them as leader or minute taker. That rule is shared by editing
- * the meeting, changing its status, and maintaining the minutes, so it is
- * exercised across all three here.
+ * gets operational control (updating the meeting and changing its status) over a live
+ * meeting only when named as the meeting leader (`pimpinan_id`). Being appointed as
+ * minute taker (`notulis_id`) grants live-session minutes management (`manageMinutes`)
+ * and read access (`view`), never status closing or agenda editing.
  *
- * It previously existed as three hand-written copies that had drifted apart, so a
- * rule tested a column name that did not exist. That fails silently rather than
- * loudly: an unknown key simply matches no validation rule and is then dropped as
- * non-fillable, leaving the appointment permanently null and denying the admin
- * with a 403 that points nowhere near the real cause.
- *
- * This test therefore never spells the leader column out. It reads it from
- * Agenda::$fillable, the same single source of truth UpdateRolesRequest and
- * AgendaPolicy use, so the column cannot drift here either.
+ * The leader column is read from Agenda::$fillable, the same single source of truth
+ * UpdateRolesRequest and AgendaPolicy use, so the column name cannot drift.
  */
 class AppointedAdminAuthorisationTest extends TestCase
 {
@@ -117,6 +112,103 @@ class AppointedAdminAuthorisationTest extends TestCase
             $this->hostUnitAdmin->can('manageStatus', $agenda),
             'Once the meeting is over, the temporary appointment must no longer grant status control.'
         );
+    }
+
+    public function test_appointed_admin_unit_notulis_cannot_close_or_edit_live_meeting_on_selected_users_or_selected_units(): void
+    {
+        $unitA = Unit::where('kode_unit', 'POKJA-AKM')->firstOrFail();
+        $unitB = Unit::where('kode_unit', 'POKJA-KLB')->firstOrFail();
+        $pimpinanAdmin = $this->hostUnitAdmin;
+        $notulisAdmin = $this->otherUnitAdmin;
+
+        foreach (['selected_users', 'selected_units'] as $targetType) {
+            $agenda = Agenda::create([
+                'created_by' => $this->superadmin->id,
+                'pimpinan_id' => $pimpinanAdmin->id,
+                'notulis_id' => $notulisAdmin->id,
+                'judul_rapat' => "Rapat Uji Notulis {$targetType} " . uniqid(),
+                'slug' => "uji-notulis-{$targetType}-" . uniqid(),
+                'jenis_rapat' => 'koordinasi',
+                'tipe_rapat' => 'online',
+                'link_meeting' => 'https://zoom.us/j/987654',
+                'waktu_mulai' => now()->subMinutes(10),
+                'waktu_selesai' => now()->addHours(2),
+                'is_all_units' => false,
+                'target_type' => $targetType,
+                'status' => 'ongoing',
+            ]);
+
+            if ($targetType === 'selected_users') {
+                $agenda->invitedUsers()->sync([$pimpinanAdmin->id, $notulisAdmin->id]);
+            } else {
+                // Target only unitA so $notulisAdmin (unitB) holds strictly the cross-unit notulis role
+                $agenda->units()->sync([$unitA->id]);
+            }
+
+            // Policy assertions for Admin Unit Notulis during ongoing
+            $this->assertTrue($notulisAdmin->can('view', $agenda));
+            $this->assertTrue($notulisAdmin->can('manageMinutes', $agenda));
+            $this->assertFalse($notulisAdmin->can('manageStatus', $agenda));
+            $this->assertFalse($notulisAdmin->can('update', $agenda));
+            $this->assertFalse($notulisAdmin->can('manageParticipants', $agenda));
+            $this->assertFalse($notulisAdmin->can('manageCircular', $agenda));
+            $this->assertFalse($notulisAdmin->can('delete', $agenda));
+
+            // Web detail view hides operational close/edit controls for Notulis
+            $showRes = $this->actingAs($notulisAdmin)->get(route('admin.agendas.show', $agenda));
+            $showRes->assertOk();
+            $showRes->assertDontSee('Tutup Rapat &amp; Selesaikan', false);
+            $showRes->assertDontSee('Tugaskan Peran');
+            $showRes->assertDontSee('Edit Agenda');
+            $showRes->assertSee('Notulensi & Foto', false);
+
+            // Web minutes allowed; Web edit/update/status/roles/delete forbidden
+            $this->actingAs($notulisAdmin)->get(route('admin.agendas.notulen', $agenda))->assertOk();
+            $this->actingAs($notulisAdmin)->get(route('admin.agendas.edit', $agenda))->assertStatus(403);
+            $this->actingAs($notulisAdmin)->put(route('admin.agendas.update', $agenda), [
+                'judul_rapat' => 'Percobaan Ubah Notulis',
+                'jenis_rapat' => 'koordinasi',
+                'tipe_rapat' => 'online',
+                'link_meeting' => 'https://zoom.us/j/987654',
+                'waktu_mulai' => $agenda->waktu_mulai->format('Y-m-d\TH:i'),
+                'target_type' => $targetType,
+                'unit_ids' => $targetType === 'selected_units' ? [$unitA->id] : [],
+                'user_ids' => $targetType === 'selected_users' ? [$notulisAdmin->id] : [],
+            ])->assertStatus(403);
+            $this->actingAs($notulisAdmin)->patch(route('admin.agendas.update-status', $agenda), [
+                'status' => 'completed',
+            ])->assertStatus(403);
+            $this->actingAs($notulisAdmin)->patch(route('admin.agendas.update-roles', $agenda), [
+                'pimpinan_id' => $notulisAdmin->id,
+                'notulis_id' => $notulisAdmin->id,
+            ])->assertStatus(403);
+            $this->actingAs($notulisAdmin)->delete(route('admin.agendas.destroy', $agenda))->assertStatus(403);
+
+            // API permissions & endpoints match policy
+            Sanctum::actingAs($notulisAdmin);
+            $this->getJson("/api/v1/agendas/{$agenda->id}")
+                ->assertOk()
+                ->assertJsonPath('data.permissions.can_manage_status', false)
+                ->assertJsonPath('data.permissions.can_update', false)
+                ->assertJsonPath('data.permissions.can_manage_participants', false)
+                ->assertJsonPath('data.permissions.can_manage_minutes', true);
+
+            $this->patchJson("/api/v1/agendas/{$agenda->id}/status", ['status' => 'completed'])
+                ->assertStatus(403);
+            $this->patchJson("/api/v1/agendas/{$agenda->id}/roles", [
+                'pimpinan_id' => $notulisAdmin->id,
+                'notulis_id' => $notulisAdmin->id,
+            ])->assertStatus(403);
+
+            // Appointed Leader (Pimpinan Rapat) CAN still edit & close the meeting while ongoing
+            $this->assertTrue($pimpinanAdmin->can('manageStatus', $agenda));
+            $this->assertTrue($pimpinanAdmin->can('update', $agenda));
+
+            Sanctum::actingAs($pimpinanAdmin);
+            $this->patchJson("/api/v1/agendas/{$agenda->id}/status", ['status' => 'completed'])
+                ->assertOk()
+                ->assertJsonPath('data.status.value', 'completed');
+        }
     }
 
     /**

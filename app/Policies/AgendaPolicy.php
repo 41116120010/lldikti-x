@@ -118,12 +118,12 @@ class AgendaPolicy
 
         if ($user->isAdmin()) {
             // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama
-            if ($agenda->created_by === $user->id || ($user->unit_id !== null && $agenda->creatorUnitId() === $user->unit_id)) {
+            if ((int) $agenda->created_by === (int) $user->id || ($user->unit_id !== null && $agenda->creatorUnitId() === $user->unit_id)) {
                 return true;
             }
 
-            // Admin unit yang ditunjuk sebagai pimpinan atau notulis khusus saat rapat berlangsung
-            if ($this->isAppointedDuringSession($user, $agenda)) {
+            // Admin unit yang ditunjuk sebagai pemimpin rapat khusus saat rapat berlangsung
+            if ($this->isAppointedLeaderDuringSession($user, $agenda)) {
                 return true;
             }
         }
@@ -146,7 +146,7 @@ class AgendaPolicy
         // 2. Admin Unit hanya dapat menghapus agenda yang berkaitan dengan unit kerjanya
         if ($user->isAdmin()) {
             // Pembuat langsung agenda
-            if ($agenda->created_by === $user->id) {
+            if ((int) $agenda->created_by === (int) $user->id) {
                 return true;
             }
 
@@ -177,12 +177,12 @@ class AgendaPolicy
 
         if ($user->isAdmin()) {
             // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama
-            if ($agenda->created_by === $user->id || ($user->unit_id !== null && $agenda->creatorUnitId() === $user->unit_id)) {
+            if ((int) $agenda->created_by === (int) $user->id || ($user->unit_id !== null && $agenda->creatorUnitId() === $user->unit_id)) {
                 return true;
             }
 
-            // Admin unit yang ditunjuk sebagai pimpinan atau notulis khusus saat rapat berlangsung
-            if ($this->isAppointedDuringSession($user, $agenda)) {
+            // Admin unit yang ditunjuk sebagai pemimpin rapat khusus saat rapat berlangsung
+            if ($this->isAppointedLeaderDuringSession($user, $agenda)) {
                 return true;
             }
         }
@@ -205,7 +205,7 @@ class AgendaPolicy
         }
 
         // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama selalu berhak mengelola notulensi
-        if ($agenda->created_by === $user->id) {
+        if ((int) $agenda->created_by === (int) $user->id) {
             return true;
         }
 
@@ -237,7 +237,7 @@ class AgendaPolicy
         }
 
         // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama selalu berhak mengelola surat
-        if ($agenda->created_by === $user->id) {
+        if ((int) $agenda->created_by === (int) $user->id) {
             return true;
         }
 
@@ -299,14 +299,36 @@ class AgendaPolicy
     }
 
     /**
-     * Whether the user was appointed to a role for the duration of a live meeting.
+     * Whether the user was appointed as the meeting leader during a live meeting.
      *
-     * An admin unit who is neither the organiser nor a colleague from the hosting
-     * unit still gets operational control over a meeting that is under way, as long
-     * as the meeting itself named them as leader or minute taker. That rule is
-     * identical for editing the meeting, changing its status, and maintaining the
-     * minutes, so it lives here once rather than being restated in three places —
-     * which is how the three copies drifted apart in the first place.
+     * Operational mutation rights (editing details, assigning roles, and starting/closing
+     * the meeting via status updates) are restricted strictly to the appointed leader
+     * (`pimpinan_id`) when the user is an Admin Unit during an `ongoing` session — never
+     * the minute taker (`notulis_id`), whose live-session scope is limited to minutes.
+     */
+    private function isAppointedLeaderDuringSession(User $user, Agenda $agenda): bool
+    {
+        if ($agenda->status !== 'ongoing') {
+            return false;
+        }
+
+        foreach (self::leaderColumns() as $column) {
+            $appointee = $agenda->getAttribute($column);
+
+            if ($appointee !== null && (int) $appointee === (int) $user->getKey()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the user was appointed as leader or minute taker during a live meeting.
+     *
+     * Both the meeting leader (`pimpinan_id`) and minute taker (`notulis_id`), regardless
+     * of whether their system role is Admin Unit or Staff, may record minutes and upload
+     * meeting documentation while the session is `ongoing`.
      */
     private function isAppointedDuringSession(User $user, Agenda $agenda): bool
     {
@@ -323,6 +345,21 @@ class AgendaPolicy
         }
 
         return false;
+    }
+
+    /**
+     * The agenda's meeting-leader column(s), derived from Agenda::$fillable.
+     *
+     * @return list<string>
+     */
+    private static function leaderColumns(): array
+    {
+        static $columns = null;
+
+        return $columns ??= array_values(array_filter(
+            self::roleColumns(),
+            static fn (string $field): bool => ! in_array($field, ['created_by', 'notulis_id'], true),
+        ));
     }
 
     /**

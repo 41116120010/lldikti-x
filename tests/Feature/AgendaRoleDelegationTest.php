@@ -384,12 +384,26 @@ class AgendaRoleDelegationTest extends TestCase
             ])
             ->assertSessionHas('success');
 
-        // 3. Admin Kelembagaan is now NOTULIS during ONGOING -> Can also manage minutes
+        // 3. Admin Kelembagaan is now NOTULIS during ONGOING -> Can manage minutes,
+        //    but MUST NOT be able to close/change status or edit/reassign agenda roles
         $this->actingAs($adminKelembagaan)
             ->put("/admin/agendas/{$agenda->id}/notulen", [
                 'kesimpulan' => '<p>Tindak lanjut disahkan oleh Notulis Terpilih.</p>',
             ])
             ->assertSessionHas('success');
+
+        $this->actingAs($adminKelembagaan)
+            ->patch("/admin/agendas/{$agenda->id}/status", [
+                'status' => 'completed',
+            ])
+            ->assertStatus(403);
+
+        $this->actingAs($adminKelembagaan)
+            ->patch("/admin/agendas/{$agenda->id}/roles", [
+                'pimpinan_id' => $adminKelembagaan->id,
+                'notulis_id' => $adminKelembagaan->id,
+            ])
+            ->assertStatus(403);
 
         // 4. Admin Akademik (Pimpinan) completes the meeting
         $this->actingAs($adminAkademik)
