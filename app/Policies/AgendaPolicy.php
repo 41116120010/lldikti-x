@@ -35,11 +35,17 @@ class AgendaPolicy
         }
 
         if ($user->isAdmin()) {
-            return $user->unit_id !== null && (
-                $agenda->creatorUnitId() === $user->unit_id
-                || $agenda->units()->where('units.id', $user->unit_id)->exists()
-                || $agenda->is_all_units
-            );
+            if ($user->unit_id === null) {
+                return false;
+            }
+
+            if ($agenda->creatorUnitId() === $user->unit_id || $agenda->is_all_units) {
+                return true;
+            }
+
+            return $agenda->relationLoaded('units')
+                ? $agenda->units->contains('id', $user->unit_id)
+                : $agenda->units()->where('units.id', $user->unit_id)->exists();
         }
 
         // Staff is strictly forbidden from accessing admin agenda management view unless designated

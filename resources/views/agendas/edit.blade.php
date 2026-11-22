@@ -146,12 +146,13 @@
 
                 <!-- Opsi Penjadwalan Paralel / Bersamaan -->
                 <label class="flex items-start gap-3.5 p-3.5 bg-slate-50 border border-slate-300 rounded-xl cursor-pointer hover:bg-slate-100 transition min-h-[44px]">
+                    <input type="hidden" name="allow_schedule_overlap" value="0">
                     <input
                         type="checkbox"
                         name="allow_schedule_overlap"
                         id="allow_schedule_overlap"
                         value="1"
-                        {{ old('allow_schedule_overlap', $agenda->allow_schedule_overlap ?? false) ? 'checked' : '' }}
+                        {{ filter_var(old('allow_schedule_overlap', $agenda->allow_schedule_overlap ?? true), FILTER_VALIDATE_BOOLEAN) ? 'checked' : '' }}
                         class="w-4 h-4 mt-0.5 accent-slate-950 rounded shrink-0"
                     >
                     <div class="min-w-0">

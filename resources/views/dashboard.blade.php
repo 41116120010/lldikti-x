@@ -96,14 +96,15 @@
                 @php
                     $isOngoing = $agenda->status === 'ongoing';
                     $hasAttended = $agenda->hasUserAttended($user);
-                    $detailRoute = ($user->isAdministrator() || $user->isAdmin())
+                    $canViewAdmin = $user->can('view', $agenda);
+                    $detailRoute = $canViewAdmin
                         ? route('admin.agendas.show', $agenda)
                         : route('agendas.show', $agenda);
                 @endphp
                 <x-agenda-card
                     :agenda="$agenda"
                     :detail-route="$detailRoute"
-                    :show-attendance="$user->isAdministrator() || $user->isAdmin()"
+                    :show-attendance="$canViewAdmin"
                 >
                     <x-slot:footer>
                         <a href="{{ $detailRoute }}" class="button small secondary text-xs font-bold">

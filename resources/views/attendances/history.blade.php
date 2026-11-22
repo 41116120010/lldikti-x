@@ -50,8 +50,8 @@
                             <td>
                                 <div class="font-bold text-slate-950 text-sm hover:text-slate-700 transition">
                                     @php
-                                        $attDetailRoute = (Auth::user()->isAdministrator() || Auth::user()->isAdmin()) 
-                                            ? route('admin.agendas.show', $att->agenda) 
+                                        $attDetailRoute = Auth::user()->can('view', $att->agenda)
+                                            ? route('admin.agendas.show', $att->agenda)
                                             : route('agendas.show', $att->agenda);
                                     @endphp
                                     <a href="{{ $attDetailRoute }}">

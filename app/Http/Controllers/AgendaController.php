@@ -237,7 +237,13 @@ class AgendaController extends Controller
      */
     public function show(Agenda $agenda): View
     {
-        Gate::authorize('view', $agenda);
+        if (! Gate::allows('view', $agenda)) {
+            if (Gate::allows('viewStaff', $agenda)) {
+                return $this->staffShow($agenda);
+            }
+
+            abort(403, 'Anda tidak memiliki hak akses untuk melihat detail agenda rapat ini.');
+        }
 
         $agenda->load([
             'creator.unit',

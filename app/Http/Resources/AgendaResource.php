@@ -124,6 +124,7 @@ class AgendaResource extends JsonResource
                 fn () => $this->resolved_report_config
             ),
             'permissions' => $currentUser ? [
+                'can_view_admin' => Gate::forUser($currentUser)->allows('view', $this->resource),
                 'can_update' => Gate::forUser($currentUser)->allows('update', $this->resource),
                 'can_delete' => Gate::forUser($currentUser)->allows('delete', $this->resource),
                 'can_manage_status' => Gate::forUser($currentUser)->allows('manageStatus', $this->resource),

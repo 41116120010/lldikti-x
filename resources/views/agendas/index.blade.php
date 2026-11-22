@@ -109,9 +109,15 @@
     <!-- Agendas Grid Cards -->
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         @forelse($agendas as $agenda)
+            @php
+                $canViewAdmin = $currentUser->can('view', $agenda);
+                $detailRoute = $canViewAdmin
+                    ? route('admin.agendas.show', $agenda)
+                    : route('agendas.show', $agenda);
+            @endphp
             <x-agenda-card
                 :agenda="$agenda"
-                :detail-route="route('admin.agendas.show', $agenda)"
+                :detail-route="$detailRoute"
             >
                 <x-slot:bodyExtra>
                     {{-- Organiser & the viewer's relationship to this meeting --}}
@@ -130,6 +136,10 @@
                                 <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
                                     {{ $agenda->pimpinan_id === $currentUser->id ? 'Pimpinan Rapat' : 'Notulis Rapat' }}
                                 </span>
+                            @elseif($agenda->target_type === 'selected_users')
+                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
+                                    Peserta Undangan
+                                </span>
                             @else
                                 <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
                                     Unit Partisipan
@@ -140,7 +150,7 @@
                 </x-slot:bodyExtra>
 
                 <x-slot:footer>
-                    <a href="{{ route('admin.agendas.show', $agenda) }}" class="button small secondary text-xs font-bold">
+                    <a href="{{ $detailRoute }}" class="button small secondary text-xs font-bold">
                         Lihat Detail
                     </a>
 

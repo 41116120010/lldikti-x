@@ -21,6 +21,16 @@ use Illuminate\View\View;
 class AttendanceController extends Controller
 {
     /**
+     * Resolve the appropriate agenda detail URL according to user management vs participant policy.
+     */
+    private function resolveAgendaDetailRoute(Agenda $agenda): string
+    {
+        return Gate::allows('view', $agenda)
+            ? route('admin.agendas.show', $agenda)
+            : route('agendas.show', $agenda);
+    }
+
+    /**
      * Display the attendance portal (ongoing and available meetings).
      */
     public function portal(): View
@@ -79,11 +89,7 @@ class AttendanceController extends Controller
 
         // Validate agenda status
         if ($agenda->status !== 'ongoing') {
-            $redirectRoute = ($user->isAdministrator() || $user->isAdmin())
-                ? route('admin.agendas.show', $agenda)
-                : route('agendas.show', $agenda);
-
-            return redirect($redirectRoute)
+            return redirect($this->resolveAgendaDetailRoute($agenda))
                 ->with('error', 'Sesi presensi untuk agenda rapat ini belum dibuka atau telah selesai.');
         }
 
@@ -104,20 +110,12 @@ class AttendanceController extends Controller
 
         // Double check eligibility & attendance status
         if ($agenda->hasUserAttended($user)) {
-            $redirectRoute = ($user->isAdministrator() || $user->isAdmin())
-                ? route('admin.agendas.show', $agenda)
-                : route('agendas.show', $agenda);
-
-            return redirect($redirectRoute)
+            return redirect($this->resolveAgendaDetailRoute($agenda))
                 ->with('info', 'Anda telah melakukan presensi pada agenda rapat ini.');
         }
 
         if ($agenda->status !== 'ongoing') {
-            $redirectRoute = ($user->isAdministrator() || $user->isAdmin())
-                ? route('admin.agendas.show', $agenda)
-                : route('agendas.show', $agenda);
-
-            return redirect($redirectRoute)
+            return redirect($this->resolveAgendaDetailRoute($agenda))
                 ->with('error', 'Sesi presensi untuk agenda rapat ini tidak sedang dibuka.');
         }
 

@@ -143,8 +143,8 @@
 
                 <div class="flex items-center gap-2 w-full sm:w-auto">
                     @php
-                        $detailRoute = (Auth::user()->isAdministrator() || Auth::user()->isAdmin()) 
-                            ? route('admin.agendas.show', $agenda) 
+                        $detailRoute = Auth::user()->can('view', $agenda)
+                            ? route('admin.agendas.show', $agenda)
                             : route('agendas.show', $agenda);
                     @endphp
                     <a href="{{ $detailRoute }}" class="button small secondary flex-1 sm:flex-initial text-xs text-center font-bold">

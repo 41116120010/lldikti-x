@@ -24,14 +24,15 @@
             @forelse($ongoingAgendas as $agenda)
                 @php
                     $hasAttended = $agenda->hasUserAttended($user);
-                    $detailRoute = ($user->isAdministrator() || $user->isAdmin()) 
-                        ? route('admin.agendas.show', $agenda) 
+                    $canViewAdmin = $user->can('view', $agenda);
+                    $detailRoute = $canViewAdmin
+                        ? route('admin.agendas.show', $agenda)
                         : route('agendas.show', $agenda);
                 @endphp
                 <x-agenda-card
                     :agenda="$agenda"
                     :detail-route="$detailRoute"
-                    :show-attendance="$user->isAdministrator() || $user->isAdmin()"
+                    :show-attendance="$canViewAdmin"
                 >
                     <x-slot:badges>
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs border {{ $hasAttended ? 'bg-emerald-50 text-emerald-800 border-emerald-300 font-semibold' : 'bg-amber-50 text-amber-800 border-amber-300 font-semibold' }}">
@@ -101,8 +102,8 @@
                 <div class="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
                     @forelse($scheduledAgendas as $agenda)
                         @php
-                            $schedDetailRoute = ($user->isAdministrator() || $user->isAdmin()) 
-                                ? route('admin.agendas.show', $agenda) 
+                            $schedDetailRoute = $user->can('view', $agenda)
+                                ? route('admin.agendas.show', $agenda)
                                 : route('agendas.show', $agenda);
                         @endphp
                         <div class="bg-white rounded-xl p-4 border border-slate-300 shadow-xs hover:border-slate-400 transition flex flex-col justify-between space-y-3">

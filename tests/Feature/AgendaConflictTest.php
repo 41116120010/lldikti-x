@@ -546,4 +546,54 @@ class AgendaConflictTest extends TestCase
             $existing->delete();
         }
     }
+
+    public function test_create_and_edit_agenda_forms_default_allow_schedule_overlap_checked_and_preserve_uncheck(): void
+    {
+        $superadmin = User::where('role', 'administrator')->firstOrFail();
+
+        $createHtml = $this->actingAs($superadmin)
+            ->get(route('admin.agendas.create'))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString('<input type="hidden" name="allow_schedule_overlap" value="0">', $createHtml);
+        $this->assertMatchesRegularExpression('/id="allow_schedule_overlap"[^>]*checked/s', $createHtml);
+
+        $agenda = Agenda::create([
+            'created_by' => $superadmin->id,
+            'judul_rapat' => 'Rapat Uji Edit Default Overlap ' . uniqid(),
+            'slug' => 'uji-edit-overlap-' . uniqid(),
+            'jenis_rapat' => 'koordinasi',
+            'tipe_rapat' => 'online',
+            'link_meeting' => 'https://zoom.us/j/555666',
+            'waktu_mulai' => now()->addDays(6)->setTime(9, 0),
+            'waktu_selesai' => now()->addDays(6)->setTime(11, 0),
+            'is_all_units' => true,
+            'status' => 'scheduled',
+        ]);
+
+        try {
+            $editHtml = $this->actingAs($superadmin)
+                ->get(route('admin.agendas.edit', $agenda))
+                ->assertOk()
+                ->getContent();
+
+            $this->assertStringContainsString('<input type="hidden" name="allow_schedule_overlap" value="0">', $editHtml);
+            $this->assertMatchesRegularExpression('/id="allow_schedule_overlap"[^>]*checked/s', $editHtml);
+
+            // Unchecking checkbox (hidden value="0") must remain unchecked if validation redirects back
+            $failedCreate = $this->actingAs($superadmin)
+                ->from(route('admin.agendas.create'))
+                ->followingRedirects()
+                ->post(route('admin.agendas.store'), [
+                    'judul_rapat' => '',
+                    'allow_schedule_overlap' => '0',
+                ]);
+
+            $failedCreate->assertOk();
+            $this->assertDoesNotMatchRegularExpression('/id="allow_schedule_overlap"[^>]*checked/s', $failedCreate->getContent());
+        } finally {
+            $agenda->delete();
+        }
+    }
 }
