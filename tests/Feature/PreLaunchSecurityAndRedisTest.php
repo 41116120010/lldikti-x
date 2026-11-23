@@ -275,12 +275,12 @@ class PreLaunchSecurityAndRedisTest extends TestCase
 
     public function test_unit_active_cache_is_populated_and_invalidated_on_mutations(): void
     {
-        Cache::forget('units:active');
-        $this->assertFalse(Cache::has('units:active'));
+        Cache::forget(Unit::ACTIVE_CACHE_KEY);
+        $this->assertFalse(Cache::has(Unit::ACTIVE_CACHE_KEY));
 
         $cached = Unit::cachedActive();
         $this->assertNotEmpty($cached);
-        $this->assertTrue(Cache::has('units:active'));
+        $this->assertTrue(Cache::has(Unit::ACTIVE_CACHE_KEY));
 
         $service = app(UnitService::class);
 
@@ -288,28 +288,93 @@ class PreLaunchSecurityAndRedisTest extends TestCase
             'nama_unit' => 'Pokja Cache Test ' . uniqid(),
             'kode_unit' => 'PCT-' . strtoupper(substr(uniqid(), -5)),
         ], true);
-        $this->assertFalse(Cache::has('units:active'));
+        $this->assertFalse(Cache::has(Unit::ACTIVE_CACHE_KEY));
 
         Unit::cachedActive();
-        $this->assertTrue(Cache::has('units:active'));
+        $this->assertTrue(Cache::has(Unit::ACTIVE_CACHE_KEY));
 
         $service->updateUnit($unit, [
             'nama_unit' => 'Pokja Cache Updated ' . uniqid(),
             'kode_unit' => $unit->kode_unit,
         ], true);
-        $this->assertFalse(Cache::has('units:active'));
+        $this->assertFalse(Cache::has(Unit::ACTIVE_CACHE_KEY));
 
         Unit::cachedActive();
-        $this->assertTrue(Cache::has('units:active'));
+        $this->assertTrue(Cache::has(Unit::ACTIVE_CACHE_KEY));
 
         $service->toggleStatus($unit);
-        $this->assertFalse(Cache::has('units:active'));
+        $this->assertFalse(Cache::has(Unit::ACTIVE_CACHE_KEY));
 
         Unit::cachedActive();
-        $this->assertTrue(Cache::has('units:active'));
+        $this->assertTrue(Cache::has(Unit::ACTIVE_CACHE_KEY));
 
         $service->deleteUnit($unit);
-        $this->assertFalse(Cache::has('units:active'));
+        $this->assertFalse(Cache::has(Unit::ACTIVE_CACHE_KEY));
+    }
+
+    public function test_unit_cached_active_survives_serializing_file_cache_with_serializable_classes_disabled(): void
+    {
+        $originalDefault = config('cache.default');
+        $originalSerializable = config('cache.serializable_classes');
+        $superadmin = User::where('role', 'administrator')->firstOrFail();
+
+        config([
+            'cache.default' => 'file',
+            'cache.serializable_classes' => false,
+        ]);
+        Cache::forgetDriver(['file']);
+        Cache::setDefaultDriver('file');
+        Cache::forget(Unit::ACTIVE_CACHE_KEY);
+
+        try {
+            // 1. Cache miss + cache hit on serializing file store with serializable_classes=false
+            $firstCall = Unit::cachedActive();
+            $secondCall = Unit::cachedActive();
+
+            $this->assertInstanceOf(\Illuminate\Database\Eloquent\Collection::class, $firstCall);
+            $this->assertInstanceOf(\Illuminate\Database\Eloquent\Collection::class, $secondCall);
+            $this->assertNotEmpty($secondCall);
+            $this->assertInstanceOf(Unit::class, $secondCall->first());
+            $this->assertTrue($secondCall->first()->exists);
+            $this->assertIsBool($secondCall->first()->is_active);
+            $this->assertSame(
+                $firstCall->pluck('id')->all(),
+                $secondCall->pluck('id')->all()
+            );
+
+            // 2. Self-healing when legacy Eloquent Collection object (__PHP_Incomplete_Class) is in cache
+            Cache::put(Unit::ACTIVE_CACHE_KEY, Unit::active()->orderBy('nama_unit')->get(), 3600);
+            $healedFromObject = Unit::cachedActive();
+            $this->assertNotEmpty($healedFromObject);
+            $this->assertInstanceOf(Unit::class, $healedFromObject->first());
+            $this->assertIsArray(Cache::get(Unit::ACTIVE_CACHE_KEY));
+
+            // 3. Self-healing when non-array garbage value is in cache
+            Cache::put(Unit::ACTIVE_CACHE_KEY, 'corrupted-payload', 3600);
+            $healedFromString = Unit::cachedActive();
+            $this->assertNotEmpty($healedFromString);
+            $this->assertInstanceOf(Unit::class, $healedFromString->first());
+            $this->assertIsArray(Cache::get(Unit::ACTIVE_CACHE_KEY));
+
+            // 4. Two consecutive requests (warm + cached hit) to endpoints using Unit::cachedActive()
+            Cache::forget(Unit::ACTIVE_CACHE_KEY);
+            $this->actingAs($superadmin)->get('/admin/agendas')->assertOk();
+            $this->actingAs($superadmin)->get('/admin/agendas')->assertOk();
+
+            $this->actingAs($superadmin)->get('/admin/reports')->assertOk();
+            $this->actingAs($superadmin)->get('/admin/reports')->assertOk();
+
+            $this->actingAs($superadmin, 'sanctum')->getJson('/api/v1/users')->assertOk();
+            $this->actingAs($superadmin, 'sanctum')->getJson('/api/v1/users')->assertOk();
+        } finally {
+            Cache::forget(Unit::ACTIVE_CACHE_KEY);
+            config([
+                'cache.default' => $originalDefault,
+                'cache.serializable_classes' => $originalSerializable,
+            ]);
+            Cache::forgetDriver(['file']);
+            Cache::setDefaultDriver($originalDefault);
+        }
     }
 
     public function test_attendance_policy_blocks_uninvited_admin_unit_from_viewing_staff_biometrics_on_selected_users_agenda(): void

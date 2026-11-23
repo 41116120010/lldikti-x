@@ -105,7 +105,7 @@ class ReportController extends Controller
         $attendanceRateSubtext = $attendanceMetrics['attendance_rate_subtext'];
 
         $units = $user->isAdministrator()
-            ? (method_exists(Unit::class, 'cachedActive') ? Unit::cachedActive() : Unit::active()->orderBy('nama_unit')->get())
+            ? Unit::cachedActive()
             : collect();
         $unitStats = null;
         $memberStats = null;

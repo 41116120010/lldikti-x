@@ -77,18 +77,38 @@
             <p class="auth-subtitle">Gunakan Nomor Induk Pegawai (NIP 18 Digit) atau Username yang telah terdaftar di sistem.</p>
         </div>
 
-        {{-- Flash Messages --}}
-        @if (session('success'))
-            <div class="auth-alert auth-alert-success flex items-center gap-2 mb-4">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                <span>{{ session('success') }}</span>
+        {{-- Inline Flash & Validation Alerts --}}
+        @php
+            $successMessage = session('success') ?? session('status');
+            $sessionError = session('error');
+            $uniqueErrors = array_values(array_unique($errors->all()));
+        @endphp
+
+        @if ($successMessage)
+            <div class="auth-alert auth-alert-success flex items-start gap-2 mb-4" role="status">
+                <svg class="mt-0.5 shrink-0" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                <span class="text-xs leading-relaxed">{{ $successMessage }}</span>
             </div>
         @endif
 
         @if (session('info'))
-            <div class="auth-alert bg-blue-50 border-blue-200 text-blue-800 flex items-center gap-2 mb-4">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                <span>{{ session('info') }}</span>
+            <div class="auth-alert bg-blue-50 border-blue-200 text-blue-800 flex items-start gap-2 mb-4" role="status">
+                <svg class="mt-0.5 shrink-0" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <span class="text-xs leading-relaxed">{{ session('info') }}</span>
+            </div>
+        @endif
+
+        @if (session('warning'))
+            <div class="auth-alert bg-amber-50 border-amber-200 text-amber-800 flex items-start gap-2 mb-4" role="alert">
+                <svg class="mt-0.5 shrink-0" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <span class="text-xs leading-relaxed">{{ session('warning') }}</span>
+            </div>
+        @endif
+
+        @if ($sessionError && ! in_array($sessionError, $uniqueErrors, true))
+            <div class="auth-alert flex items-start gap-2 mb-4" role="alert">
+                <svg class="mt-0.5 shrink-0" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <span class="text-xs leading-relaxed">{{ $sessionError }}</span>
             </div>
         @endif
 
@@ -96,7 +116,7 @@
             <div class="auth-alert flex items-start gap-2 mb-4" role="alert">
                 <svg class="mt-0.5 shrink-0" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                 <div class="flex-1 text-xs space-y-1">
-                    @foreach (array_unique($errors->all()) as $error)
+                    @foreach ($uniqueErrors as $error)
                         <div>{{ $error }}</div>
                     @endforeach
                 </div>

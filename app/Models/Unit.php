@@ -14,6 +14,8 @@ class Unit extends Model
 {
     use HasFactory;
 
+    public const ACTIVE_CACHE_KEY = 'units:active:v2';
+
     protected $fillable = [
         'nama_unit',
         'kode_unit',
@@ -56,15 +58,29 @@ class Unit extends Model
     /**
      * Get cached collection of active units ordered alphabetically.
      *
+     * Stores plain associative arrays rather than Eloquent models so Laravel 13's
+     * default `cache.serializable_classes = false` never turns cached entries into
+     * `__PHP_Incomplete_Class`, and self-heals if an unexpected payload is read.
+     *
      * @return Collection<int, Unit>
      */
     public static function cachedActive(): Collection
     {
-        return Cache::remember(
-            'units:active',
-            3600,
-            static fn (): Collection => static::active()->orderBy('nama_unit')->get()
-        );
+        $rows = Cache::get(self::ACTIVE_CACHE_KEY);
+
+        if (! is_array($rows) || ! array_is_list($rows) || ($rows !== [] && ! is_array($rows[0] ?? null))) {
+            $rows = static::query()
+                ->where('is_active', true)
+                ->orderBy('nama_unit')
+                ->toBase()
+                ->get()
+                ->map(static fn (object $row): array => (array) $row)
+                ->all();
+
+            Cache::put(self::ACTIVE_CACHE_KEY, $rows, 3600);
+        }
+
+        return static::hydrate($rows);
     }
 
     /**
@@ -72,6 +88,7 @@ class Unit extends Model
      */
     public static function forgetActiveCache(): void
     {
+        Cache::forget(self::ACTIVE_CACHE_KEY);
         Cache::forget('units:active');
     }
 }

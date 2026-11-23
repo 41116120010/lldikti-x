@@ -91,33 +91,6 @@
 <body class="auth-body antialiased bg-slate-50 text-slate-800 selection:bg-blue-600 selection:text-white">
     @yield('content')
 
-    <!-- Flash Session Data for Modal System -->
-    @if (session('success'))
-        <div id="flash-modal-data" data-type="success" data-title="Aksi Berhasil" data-message="{{ session('success') }}" data-auto-close="true" class="hidden"></div>
-    @elseif (session('error'))
-        <div id="flash-modal-data" data-type="error" data-title="Kendala Sistem" data-message="{{ session('error') }}" data-auto-close="true" class="hidden"></div>
-    @elseif (session('warning'))
-        <div id="flash-modal-data" data-type="warning" data-title="Pemberitahuan" data-message="{{ session('warning') }}" data-auto-close="true" class="hidden"></div>
-    @elseif ($errors->any())
-        {{-- Errors are passed as a JSON array and rendered as text nodes by app.js.
-             Building them into an HTML string here would re-open the stored-XSS
-             path whenever a rejected value is echoed back in the message. --}}
-        <div id="flash-modal-data" data-type="warning" data-title="Kondisi Belum Terpenuhi" data-errors="{{ json_encode(array_values($errors->all()), JSON_UNESCAPED_UNICODE) }}" data-auto-close="true" class="hidden"></div>
-    @endif
-
-    <!-- Global Modal Structure -->
-    <div class="modal-backdrop" id="app-modal" aria-hidden="true">
-        <section class="modal" role="dialog" aria-modal="true">
-            <button class="modal-close" aria-label="Tutup" data-close-modal>
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-            </button>
-            <div id="modal-content"></div>
-            <div class="modal-timer-track hidden" id="modal-timer-track" aria-hidden="true">
-                <div class="modal-timer-bar" id="modal-timer-bar"></div>
-            </div>
-        </section>
-    </div>
-
     {{-- Toast Notification --}}
     <div class="toast" id="app-toast" role="status" aria-live="polite"></div>
 </body>

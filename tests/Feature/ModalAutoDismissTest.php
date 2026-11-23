@@ -29,14 +29,25 @@ class ModalAutoDismissTest extends TestCase
         $response->assertSee('modal-timer-track hidden', false);
     }
 
-    public function test_guest_layout_contains_modal_timer_track_and_bar(): void
+    public function test_guest_pages_and_layout_do_not_render_popup_modal(): void
     {
-        $response = $this->get('/login');
+        $loginResponse = $this->get('/login');
+        $loginResponse->assertOk();
+        $loginResponse->assertDontSee('id="app-modal"', false);
+        $loginResponse->assertDontSee('id="flash-modal-data"', false);
+        $loginResponse->assertDontSee('id="modal-timer-track"', false);
+        $loginResponse->assertDontSee('id="modal-timer-bar"', false);
 
-        $response->assertOk();
-        $response->assertSee('id="app-modal"', false);
-        $response->assertSee('id="modal-timer-track"', false);
-        $response->assertSee('id="modal-timer-bar"', false);
+        $forgotResponse = $this->get('/forgot-password');
+        $forgotResponse->assertOk();
+        $forgotResponse->assertDontSee('id="app-modal"', false);
+        $forgotResponse->assertDontSee('id="flash-modal-data"', false);
+
+        $guestView = $this->view('layouts.guest', [
+            'errors' => new ViewErrorBag(),
+        ]);
+        $guestView->assertDontSee('id="app-modal"', false);
+        $guestView->assertDontSee('id="flash-modal-data"', false);
     }
 
     public function test_success_flash_message_includes_auto_close_attribute(): void
@@ -94,7 +105,7 @@ class ModalAutoDismissTest extends TestCase
         $view->assertSee('Judul rapat wajib diisi.', false);
     }
 
-    public function test_guest_layout_validation_errors_render_auto_close_flash_data(): void
+    public function test_guest_layout_does_not_render_flash_modal_data_on_validation_errors(): void
     {
         $viewErrorBag = new ViewErrorBag();
         $viewErrorBag->put('default', new MessageBag(['login' => ['Kredensial tidak valid.']]));
@@ -103,34 +114,116 @@ class ModalAutoDismissTest extends TestCase
             'errors' => $viewErrorBag,
         ]);
 
-        $view->assertSee('id="flash-modal-data"', false);
-        $view->assertSee('data-type="warning"', false);
-        $view->assertSee('data-auto-close="true"', false);
-        $view->assertSee('Kredensial tidak valid.', false);
+        $view->assertDontSee('id="flash-modal-data"', false);
+        $view->assertDontSee('id="app-modal"', false);
     }
 
-    public function test_guest_layout_flash_warning_renders_auto_close_flash_data(): void
+    public function test_login_page_renders_flash_and_validation_messages_inline_without_modal(): void
     {
-        $response = $this->withSession(['warning' => 'Sesi login Anda telah kedaluwarsa. Silakan masuk kembali.'])
+        $successResponse = $this->withSession(['success' => 'Kata sandi berhasil diperbarui.'])
             ->get('/login');
+        $successResponse->assertOk();
+        $successResponse->assertDontSee('id="flash-modal-data"', false);
+        $successResponse->assertDontSee('id="app-modal"', false);
+        $successResponse->assertSee('auth-alert auth-alert-success', false);
+        $successResponse->assertSee('Kata sandi berhasil diperbarui.');
 
-        $response->assertOk();
-        $response->assertSee('id="flash-modal-data"', false);
-        $response->assertSee('data-type="warning"', false);
-        $response->assertSee('data-auto-close="true"', false);
-        $response->assertSee('Sesi login Anda telah kedaluwarsa.', false);
+        $this->flushSession();
+        $statusResponse = $this->withSession(['status' => 'Tautan pemulihan telah dikirim.'])
+            ->get('/login');
+        $statusResponse->assertOk();
+        $statusResponse->assertDontSee('id="flash-modal-data"', false);
+        $statusResponse->assertSee('auth-alert auth-alert-success', false);
+        $statusResponse->assertSee('Tautan pemulihan telah dikirim.');
+
+        $this->flushSession();
+        $infoResponse = $this->withSession(['info' => 'Anda telah keluar dari sesi aplikasi.'])
+            ->get('/login');
+        $infoResponse->assertOk();
+        $infoResponse->assertDontSee('id="flash-modal-data"', false);
+        $infoResponse->assertSee('auth-alert bg-blue-50 border-blue-200 text-blue-800', false);
+        $infoResponse->assertSee('Anda telah keluar dari sesi aplikasi.');
+
+        $this->flushSession();
+        $warningResponse = $this->withSession(['warning' => 'Sesi login Anda telah kedaluwarsa. Silakan masuk kembali.'])
+            ->get('/login');
+        $warningResponse->assertOk();
+        $warningResponse->assertDontSee('id="flash-modal-data"', false);
+        $warningResponse->assertSee('auth-alert bg-amber-50 border-amber-200 text-amber-800', false);
+        $warningResponse->assertSee('Sesi login Anda telah kedaluwarsa.');
+
+        $this->flushSession();
+        $errorResponse = $this->withSession(['error' => 'Terjadi gangguan autentikasi sementara.'])
+            ->get('/login');
+        $errorResponse->assertOk();
+        $errorResponse->assertDontSee('id="flash-modal-data"', false);
+        $errorResponse->assertSee('class="auth-alert flex items-start gap-2 mb-4" role="alert"', false);
+        $errorResponse->assertSee('Terjadi gangguan autentikasi sementara.');
+
+        $this->flushSession();
+        $validationResponse = $this->followingRedirects()
+            ->from('/login')
+            ->post('/login', [
+                'login' => 'pengguna_tidak_ada_999',
+                'password' => 'SalahTotal123!',
+            ]);
+        $validationResponse->assertOk();
+        $validationResponse->assertDontSee('id="flash-modal-data"', false);
+        $validationResponse->assertDontSee('id="app-modal"', false);
+        $validationResponse->assertSee('class="auth-alert flex items-start gap-2 mb-4" role="alert"', false);
+        $validationResponse->assertSee('Kredensial');
     }
 
-    public function test_guest_layout_flash_success_renders_auto_close_flash_data(): void
+    public function test_login_page_deduplicates_identical_session_error_and_validation_error(): void
     {
-        $response = $this->withSession(['success' => 'Kata sandi berhasil diperbarui.'])
-            ->get('/login');
+        $inactiveUser = User::where('role', 'staff')->firstOrFail();
+        $inactiveUser->forceFill(['is_active' => false])->save();
+
+        $duplicateMessage = 'Akun Anda berstatus non-aktif. Silakan hubungi Administrator Kepegawaian LLDIKTI Wilayah X.';
+
+        $response = $this->followingRedirects()
+            ->actingAs($inactiveUser)
+            ->get('/dashboard');
 
         $response->assertOk();
-        $response->assertSee('id="flash-modal-data"', false);
-        $response->assertSee('data-type="success"', false);
-        $response->assertSee('data-auto-close="true"', false);
-        $response->assertSee('Kata sandi berhasil diperbarui.', false);
+        $response->assertDontSee('id="flash-modal-data"', false);
+        $response->assertDontSee('id="app-modal"', false);
+        $response->assertSee($duplicateMessage);
+        $this->assertSame(
+            1,
+            substr_count($response->getContent(), 'class="auth-alert flex items-start gap-2 mb-4" role="alert"')
+        );
+    }
+
+    public function test_forgot_and_reset_password_render_alerts_inline_without_modal(): void
+    {
+        $forgotResponse = $this->withSession([
+            'warning' => 'Permintaan pemulihan dibatasi sementara.',
+            'error' => 'Gagal menghubungi layanan email.',
+        ])->get('/forgot-password');
+
+        $forgotResponse->assertOk();
+        $forgotResponse->assertDontSee('id="flash-modal-data"', false);
+        $forgotResponse->assertDontSee('id="app-modal"', false);
+        $forgotResponse->assertSee('auth-alert bg-amber-50 border-amber-200 text-amber-800', false);
+        $forgotResponse->assertSee('Permintaan pemulihan dibatasi sementara.');
+        $forgotResponse->assertSee('Gagal menghubungi layanan email.');
+
+        $this->flushSession();
+        $resetResponse = $this->withSession([
+            'status' => 'Silakan tentukan kata sandi baru Anda.',
+            'warning' => 'Tautan akan kedaluwarsa dalam 60 menit.',
+            'error' => 'Token pemulihan tidak dikenali.',
+        ])->get('/reset-password/test-token-value?email=pegawai@lldikti10.go.id');
+
+        $resetResponse->assertOk();
+        $resetResponse->assertDontSee('id="flash-modal-data"', false);
+        $resetResponse->assertDontSee('id="app-modal"', false);
+        $resetResponse->assertSee('auth-alert auth-alert-success', false);
+        $resetResponse->assertSee('Silakan tentukan kata sandi baru Anda.');
+        $resetResponse->assertSee('auth-alert bg-amber-50 border-amber-200 text-amber-800', false);
+        $resetResponse->assertSee('Tautan akan kedaluwarsa dalam 60 menit.');
+        $resetResponse->assertSee('Token pemulihan tidak dikenali.');
     }
 
     public function test_login_redirect_does_not_flash_welcome_modal(): void

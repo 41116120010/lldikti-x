@@ -86,7 +86,7 @@ class AgendaController extends Controller
             Agenda::preloadTotalInvited($agendas->getCollection());
         }
         $units = $currentUser->isAdministrator()
-            ? (method_exists(Unit::class, 'cachedActive') ? Unit::cachedActive() : Unit::active()->orderBy('nama_unit')->get())
+            ? Unit::cachedActive()
             : collect();
 
         // Stat counts (single aggregated query for high performance & durability)
@@ -193,9 +193,7 @@ class AgendaController extends Controller
 
         $currentUser = Auth::user();
         $currentUser->load('unit');
-        $units = method_exists(Unit::class, 'cachedActive')
-            ? Unit::cachedActive()
-            : Unit::active()->orderBy('nama_unit')->get();
+        $units = Unit::cachedActive();
 
         $priorityIds = collect([
             $currentUser->id,
@@ -372,9 +370,7 @@ class AgendaController extends Controller
             $agenda->loadCount(['attendances', 'documentations']);
             $currentUser = Auth::user();
             $currentUser->load('unit');
-            $units = method_exists(Unit::class, 'cachedActive')
-                ? Unit::cachedActive()
-                : Unit::active()->orderBy('nama_unit')->get();
+            $units = Unit::cachedActive();
 
             $priorityIds = collect([
                 $currentUser->id,

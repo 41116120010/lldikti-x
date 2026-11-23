@@ -385,4 +385,40 @@ class PreLaunchPerformanceAndConcurrencyTest extends TestCase
             ActivityLog::forCategory(ActivityLog::CATEGORY_AGENDA)->whereKey($log->id)->exists()
         );
     }
+
+    public function test_attendance_metrics_cache_survives_serializing_file_store_with_serializable_classes_disabled(): void
+    {
+        $originalDefault = config('cache.default');
+        $originalSerializable = config('cache.serializable_classes');
+        $superadmin = User::where('role', 'administrator')->firstOrFail();
+
+        config([
+            'cache.default' => 'file',
+            'cache.serializable_classes' => false,
+        ]);
+        Cache::forgetDriver(['file']);
+        Cache::setDefaultDriver('file');
+        AttendanceMetricsService::forgetCache();
+
+        try {
+            $missResult = AttendanceMetricsService::forDashboardOrReport($superadmin);
+            $hitResult = AttendanceMetricsService::forDashboardOrReport($superadmin);
+
+            $this->assertIsArray($missResult);
+            $this->assertSame($missResult, $hitResult);
+            $this->assertArrayHasKey('attendance_rate', $hitResult);
+            $this->assertArrayHasKey('attendance_rate_label', $hitResult);
+            $this->assertArrayHasKey('attendance_rate_subtext', $hitResult);
+        } finally {
+            $version = (int) Cache::get('metrics:attendance:v', 1);
+            Cache::forget("metrics:attendance:v{$version}:admin");
+            Cache::forget('metrics:attendance:v');
+            config([
+                'cache.default' => $originalDefault,
+                'cache.serializable_classes' => $originalSerializable,
+            ]);
+            Cache::forgetDriver(['file']);
+            Cache::setDefaultDriver($originalDefault);
+        }
+    }
 }
