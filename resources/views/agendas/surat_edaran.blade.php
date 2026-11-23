@@ -70,10 +70,10 @@
     $tempatTextVal = (string) old('tempat_text', $config['tempat_text'] ?? '');
     $acaraTextVal = (string) old('acara_text', $config['acara_text'] ?? '');
 
-    $pembukaVal = (string) old('pembuka', $config['pembuka'] ?? '');
-    $suratContentVal = (string) old('surat_edaran_content', $agenda->surat_edaran_content ?? '');
-    $catatanVal = (string) old('catatan', $config['catatan'] ?? '');
-    $penutupVal = (string) old('penutup', $config['penutup'] ?? '');
+    $pembukaVal = \App\Support\Html::sanitize((string) old('pembuka', $config['pembuka'] ?? ''));
+    $suratContentVal = \App\Support\Html::sanitize((string) old('surat_edaran_content', $agenda->surat_edaran_content ?? ''));
+    $catatanVal = \App\Support\Html::sanitize((string) old('catatan', $config['catatan'] ?? ''));
+    $penutupVal = \App\Support\Html::sanitize((string) old('penutup', $config['penutup'] ?? ''));
 
     $signerRoleClean = rtrim(trim((string) old('signer_role', $config['signer_role'] ?? 'Kepala')), ',');
     $signerNameClean = trim((string) old('signer_name', $config['signer_name'] ?? 'Afdalisma'));
@@ -82,7 +82,7 @@
 
     $showLampiranSheet = (bool) old('show_lampiran', (!empty($config['show_lampiran']) || (!empty($lampiranVal) && trim($lampiranVal) !== '-')) ? '1' : '0');
     $lampiranTitleVal = (string) old('lampiran_title', $config['lampiran_title'] ?? 'Daftar Undangan');
-    $lampiranContentVal = (string) old('lampiran_content', $config['lampiran_content'] ?? '');
+    $lampiranContentVal = \App\Support\Html::sanitize((string) old('lampiran_content', $config['lampiran_content'] ?? ''));
 @endphp
 <div
     id="surat-edaran-workstation"

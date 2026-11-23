@@ -732,6 +732,50 @@ class AgendaApiTest extends TestCase
         $unattendedIds = collect($unattendedResp->json('data'))->pluck('user_id')->all();
         $this->assertContains($extraStaff->id, $unattendedIds);
     }
+
+    public function test_digital_surat_edaran_returns_api_v1_stream_url_and_streams_pdf_with_bearer_token(): void
+    {
+        $admin = User::where('role', 'administrator')->where('is_active', true)->firstOrFail();
+        $staff = User::where('role', 'staff')->where('is_active', true)->firstOrFail();
+
+        $agenda = Agenda::create([
+            'created_by' => $admin->id,
+            'pimpinan_id' => $admin->id,
+            'notulis_id' => $admin->id,
+            'judul_rapat' => 'Rapat Undangan Digital API ' . uniqid(),
+            'slug' => 'rapat-undangan-digital-api-' . uniqid(),
+            'jenis_rapat' => 'koordinasi',
+            'tipe_rapat' => 'offline',
+            'lokasi_ruang' => 'Ruang Sidang Utama',
+            'waktu_mulai' => now()->addDay(),
+            'waktu_selesai' => now()->addDay()->addHours(2),
+            'target_type' => 'all_units',
+            'is_all_units' => true,
+            'status' => 'scheduled',
+            'surat_edaran_type' => 'digital',
+            'surat_edaran_path' => null,
+            'surat_edaran_content' => '<p>Dengan hormat, mengundang seluruh pegawai mengikuti rapat koordinasi resmi.</p>',
+        ]);
+
+        $expectedStreamUrl = url("/api/v1/agendas/{$agenda->id}/surat-edaran");
+
+        $showResponse = $this->actingAs($staff, 'sanctum')
+            ->getJson("/api/v1/agendas/{$agenda->id}");
+
+        $showResponse->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.surat_edaran.type', 'digital')
+            ->assertJsonPath('data.surat_edaran.is_digital', true)
+            ->assertJsonPath('data.surat_edaran.is_pdf', true)
+            ->assertJsonPath('data.surat_edaran.stream_url', $expectedStreamUrl);
+
+        $streamResponse = $this->actingAs($staff, 'sanctum')
+            ->get("/api/v1/agendas/{$agenda->id}/surat-edaran");
+
+        $streamResponse->assertOk();
+        $this->assertStringStartsWith('application/pdf', (string) $streamResponse->headers->get('Content-Type'));
+        $this->assertStringStartsWith('%PDF-', $streamResponse->getContent());
+    }
 }
 
 

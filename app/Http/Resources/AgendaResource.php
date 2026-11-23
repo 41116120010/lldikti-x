@@ -98,7 +98,7 @@ class AgendaResource extends JsonResource
                 'type' => $this->surat_edaran_type ?? 'upload',
                 'is_digital' => (bool) $this->is_surat_edaran_digital,
                 'url' => $this->surat_edaran_path ? url('/storage/'.ltrim($this->surat_edaran_path, '/')) : ($this->is_surat_edaran_digital ? route('agendas.surat-edaran.pdf', $this->id) : null),
-                'stream_url' => $this->surat_edaran_path ? url("/api/v1/agendas/{$this->id}/surat-edaran") : ($this->is_surat_edaran_digital ? route('agendas.surat-edaran.pdf', $this->id) : null),
+                'stream_url' => ($this->surat_edaran_path || $this->is_surat_edaran_digital) ? url("/api/v1/agendas/{$this->id}/surat-edaran") : null,
                 'extension' => $this->is_surat_edaran_digital ? 'pdf' : $this->surat_edaran_extension,
                 'is_pdf' => (bool) ($this->is_surat_edaran_pdf || $this->is_surat_edaran_digital),
                 'is_image' => (bool) $this->is_surat_edaran_image,

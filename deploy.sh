@@ -163,7 +163,7 @@ if [[ "$CACHE_PROBE" == FAIL_EXT* ]]; then
 elif [[ "$CACHE_PROBE" == WARN_REDIS* ]]; then
     echo -e "${CLR_WARN}Peringatan: ${CACHE_PROBE#WARN_REDIS: }${CLR_RESET}"
     echo -e "${CLR_WARN}Pastikan service redis berjalan: sudo systemctl start redis-server${CLR_RESET}"
-elif [[ "$CACHE_PROBE" == "OK_REDIS" ]]; then
+elif [[ "$CACHE_PROBE" == OK_REDIS* ]]; then
     echo -e "      Cache Engine: ${CLR_SUCCESS}✓ Redis terverifikasi (Ekstensi PHP & Redis Server Online)${CLR_RESET}"
 else
     echo -e "      Cache Engine: ${CLR_SUCCESS}✓ Cache store terverifikasi (${CACHE_PROBE#OK_STORE:})${CLR_RESET}"
