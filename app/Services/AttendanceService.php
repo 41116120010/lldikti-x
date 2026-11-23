@@ -57,25 +57,51 @@ class AttendanceService
         $savedPaths = [];
 
         try {
-            $attendance = DB::transaction(function () use ($agenda, $user, $data, &$savedPaths) {
-                $selfiePath = $this->saveImageFile(
-                    dataUri: $data['selfie_data'] ?? null,
-                    file: $data['selfie_file'] ?? null,
-                    directory: "attendances/{$agenda->id}/selfies",
-                    prefix: "selfie_{$user->id}"
-                );
-                $savedPaths[] = $selfiePath;
+            // Perform disk/base64 I/O BEFORE opening the database transaction so
+            // DB connections & row locks are never held during concurrent check-in spikes.
+            $selfiePath = $this->saveImageFile(
+                dataUri: $data['selfie_data'] ?? null,
+                file: $data['selfie_file'] ?? null,
+                directory: "attendances/{$agenda->id}/selfies",
+                prefix: "selfie_{$user->id}"
+            );
+            $savedPaths[] = $selfiePath;
 
-                $signaturePath = $this->saveImageFile(
-                    dataUri: $data['signature_data'] ?? null,
-                    file: $data['signature_file'] ?? null,
-                    directory: "attendances/{$agenda->id}/signatures",
-                    prefix: "sig_{$user->id}"
-                );
-                $savedPaths[] = $signaturePath;
+            $signaturePath = $this->saveImageFile(
+                dataUri: $data['signature_data'] ?? null,
+                file: $data['signature_file'] ?? null,
+                directory: "attendances/{$agenda->id}/signatures",
+                prefix: "sig_{$user->id}"
+            );
+            $savedPaths[] = $signaturePath;
+
+            $isDuplicate = false;
+
+            $attendance = DB::transaction(function () use ($agenda, $user, $data, $selfiePath, $signaturePath, &$isDuplicate) {
+                // Re-verify agenda status under a shared row lock to close the TOCTOU race
+                // against concurrent meeting closure / status rollback / agenda deletion.
+                /** @var Agenda $lockedAgenda */
+                $lockedAgenda = Agenda::query()
+                    ->whereKey($agenda->getKey())
+                    ->sharedLock()
+                    ->firstOrFail();
+
+                if ($lockedAgenda->status !== 'ongoing') {
+                    throw new \DomainException('Sesi presensi untuk agenda rapat ini tidak sedang dibuka.');
+                }
+
+                $existingInTx = Attendance::where('agenda_id', $lockedAgenda->id)
+                    ->where('user_id', $user->id)
+                    ->first();
+
+                if ($existingInTx) {
+                    $isDuplicate = true;
+
+                    return $existingInTx;
+                }
 
                 $record = Attendance::create([
-                    'agenda_id' => $agenda->id,
+                    'agenda_id' => $lockedAgenda->id,
                     'user_id' => $user->id,
                     'signed_at' => now(),
                     'selfie_path' => $selfiePath,
@@ -86,11 +112,11 @@ class AttendanceService
 
                 ActivityLogger::log(
                     type: 'RECORD_ATTENDANCE',
-                    description: "Pegawai {$user->name} (NIP: {$user->nip}) melakukan presensi pada agenda '{$agenda->judul_rapat}'.",
+                    description: "Pegawai {$user->name} (NIP: {$user->nip}) melakukan presensi pada agenda '{$lockedAgenda->judul_rapat}'.",
                     targetModel: Attendance::class,
                     targetId: $record->id,
                     properties: [
-                        'agenda_id' => $agenda->id,
+                        'agenda_id' => $lockedAgenda->id,
                         'user_id' => $user->id,
                         'signed_at' => $record->signed_at->toDateTimeString(),
                     ]
@@ -99,6 +125,19 @@ class AttendanceService
                 return $record;
             });
 
+            if ($isDuplicate) {
+                $this->cleanupFiles($savedPaths);
+
+                return [
+                    'attendance' => $attendance,
+                    'is_duplicate' => true,
+                ];
+            }
+
+            // Invalidate metrics cache immediately after the transaction succeeds
+            // (works in both production and DatabaseTransactions-wrapped tests).
+            AttendanceMetricsService::forgetCache();
+
             return [
                 'attendance' => $attendance,
                 'is_duplicate' => false,
@@ -106,7 +145,7 @@ class AttendanceService
         } catch (QueryException $e) {
             $this->cleanupFiles($savedPaths);
 
-            // Handle race-condition duplicate check-in collision (SQLSTATE 23000 / Error 1062)
+            // Handle race-condition duplicate check-in collision (SQLSTATE 23000 / 23505)
             $existing = Attendance::where('agenda_id', $agenda->id)
                 ->where('user_id', $user->id)
                 ->first();

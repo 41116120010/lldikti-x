@@ -245,6 +245,7 @@ class UserManagementTest extends TestCase
 
         $sessionTable = (string) config('session.table', 'sessions');
         if (Schema::hasTable($sessionTable)) {
+            config(['session.driver' => 'database']);
             DB::table($sessionTable)->insert([
                 'id' => 'sess_' . uniqid(),
                 'user_id' => $user->id,
@@ -288,6 +289,7 @@ class UserManagementTest extends TestCase
         // Re-activate, re-seed session + token, and verify deactivation via PUT /admin/users/{id} also revokes both
         $this->actingAs($superadmin)->patch("/admin/users/{$user->id}/toggle-status")->assertRedirect();
         if (Schema::hasTable($sessionTable)) {
+            config(['session.driver' => 'database']);
             DB::table($sessionTable)->insert([
                 'id' => 'sess_put_' . uniqid(),
                 'user_id' => $user->id,

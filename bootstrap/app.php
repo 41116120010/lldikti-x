@@ -13,7 +13,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->trustProxies(at: ['127.0.0.1', '::1']);
+        // Konfigurasi TRUSTED_PROXIES dimuat dari config('app.trusted_proxies') di AppServiceProvider::boot()
+        // agar aman terhadap bootstrap lifecycle dan php artisan config:cache.
         $middleware->web(append: [
             \App\Http\Middleware\SecurityHeadersMiddleware::class,
         ]);

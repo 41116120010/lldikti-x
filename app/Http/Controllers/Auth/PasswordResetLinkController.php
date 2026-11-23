@@ -21,6 +21,8 @@ class PasswordResetLinkController extends Controller
         return view('auth.forgot-password');
     }
 
+    private const NEUTRAL_STATUS_MESSAGE = 'Jika identitas yang Anda masukkan terdaftar dan aktif pada sistem, tautan atur ulang kata sandi telah dikirimkan ke email kedinasan Anda. Silakan periksa kotak masuk atau folder spam.';
+
     /**
      * Handle an incoming password reset link request.
      */
@@ -29,28 +31,11 @@ class PasswordResetLinkController extends Controller
         $identity = trim((string) $request->validated('identity'));
         $user = User::findByMultiIdentifier($identity, includeEmail: true);
 
-        // 1. Explicit validation when identity is not registered in employee database
-        if (! $user) {
-            return back()->withInput($request->only('identity'))->withErrors([
-                'identity' => 'Identitas (NIP, Username, atau Email) tidak ditemukan dalam data kepegawaian sistem.',
-            ]);
+        if (! $user || ! $user->is_active || empty($user->email)) {
+            return back()->with('status', self::NEUTRAL_STATUS_MESSAGE);
         }
 
-        // 2. Inactive account protection
-        if (! $user->is_active) {
-            return back()->withInput($request->only('identity'))->withErrors([
-                'identity' => 'Akun dengan identitas tersebut berstatus non-aktif. Silakan hubungi Administrator Kepegawaian LLDIKTI Wilayah X.',
-            ]);
-        }
-
-        // 3. Ensure account has a valid email address
-        if (empty($user->email)) {
-            return back()->withInput($request->only('identity'))->withErrors([
-                'identity' => 'Akun Anda belum memiliki alamat email kedinasan terdaftar. Silakan hubungi Administrator Sistem.',
-            ]);
-        }
-
-        // 4. Guard against stale config:cache where MAIL_MAILER is still 'log' in production
+        // Guard against stale config:cache where MAIL_MAILER is still 'log' in production
         $activeMailer = (string) config('mail.default', 'log');
         if (app()->environment('production') && in_array($activeMailer, ['log', 'array'], true)) {
             Log::warning('Pengiriman email lupa kata sandi tertahan karena MAIL_MAILER masih bernilai log/array di production. Pastikan menjalankan php artisan config:cache setelah mengubah .env.', [
@@ -63,7 +48,7 @@ class PasswordResetLinkController extends Controller
             ]);
         }
 
-        // 5. Create reset token and dispatch notification via Brevo (SMTP / HTTP API)
+        // Create reset token and dispatch notification via Brevo (SMTP / HTTP API)
         $token = Password::broker()->createToken($user);
 
         try {
@@ -84,7 +69,7 @@ class PasswordResetLinkController extends Controller
             ]);
         }
 
-        // 6. Audit logging
+        // Audit logging
         ActivityLogger::log(
             'AUTH_FORGOT_PASSWORD_REQUEST',
             'Mengajukan permintaan tautan atur ulang kata sandi akun.',
@@ -97,12 +82,6 @@ class PasswordResetLinkController extends Controller
             $user
         );
 
-        // 7. Mask email address for civil servant privacy
-        $maskedEmail = User::maskEmail($user->email);
-
-        return back()->with(
-            'status',
-            'Tautan atur ulang kata sandi telah dikirimkan ke email kedinasan terdaftar: '.$maskedEmail.'. Silakan periksa kotak masuk atau folder spam Anda.'
-        );
+        return back()->with('status', self::NEUTRAL_STATUS_MESSAGE);
     }
 }

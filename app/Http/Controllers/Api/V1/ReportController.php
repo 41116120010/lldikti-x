@@ -90,10 +90,13 @@ class ReportController extends Controller
         // Unit Participation Card (Administrator) or Unit Member Participation Card (Admin Unit)
         $unitStats = [];
         $memberStats = [];
+        $activeStatusFilter = $request->input('status');
+        $activeTipeFilter = $request->input('tipe_rapat') ?? $request->input('tipe');
 
         if ($user->isAdministrator()) {
             $unitAttendanceQuery = Attendance::query()
                 ->join('users', 'attendances.user_id', '=', 'users.id')
+                ->join('agendas', 'attendances.agenda_id', '=', 'agendas.id')
                 ->whereNotNull('users.unit_id')
                 ->selectRaw('users.unit_id, count(*) as total')
                 ->groupBy('users.unit_id');
@@ -104,6 +107,12 @@ class ReportController extends Controller
                 $request->query('start_date'),
                 $request->query('end_date'),
             );
+            if ($activeStatusFilter && $activeStatusFilter !== 'all') {
+                $unitAttendanceQuery->where('agendas.status', $activeStatusFilter);
+            }
+            if ($activeTipeFilter && $activeTipeFilter !== 'all') {
+                $unitAttendanceQuery->where('agendas.tipe_rapat', $activeTipeFilter);
+            }
 
             $attendanceCountsByUnit = $unitAttendanceQuery->pluck('total', 'users.unit_id');
 
@@ -124,20 +133,29 @@ class ReportController extends Controller
                 ->all();
         } elseif ($user->isAdmin() && $user->unit_id) {
             $memberAttendanceQuery = Attendance::query()
-                ->whereHas('user', fn ($q) => $q->where('unit_id', $user->unit_id))
-                ->selectRaw('user_id, count(*) as total')
-                ->groupBy('user_id');
+                ->join('users', 'attendances.user_id', '=', 'users.id')
+                ->join('agendas', 'attendances.agenda_id', '=', 'agendas.id')
+                ->where('users.unit_id', $user->unit_id)
+                ->selectRaw('attendances.user_id, count(*) as total')
+                ->groupBy('attendances.user_id');
 
             $this->applyDateRange(
                 $memberAttendanceQuery,
-                'signed_at',
+                'attendances.signed_at',
                 $request->query('start_date'),
                 $request->query('end_date'),
             );
+            if ($activeStatusFilter && $activeStatusFilter !== 'all') {
+                $memberAttendanceQuery->where('agendas.status', $activeStatusFilter);
+            }
+            if ($activeTipeFilter && $activeTipeFilter !== 'all') {
+                $memberAttendanceQuery->where('agendas.tipe_rapat', $activeTipeFilter);
+            }
 
             $memberAttendanceCounts = $memberAttendanceQuery->pluck('total', 'user_id');
 
             $memberStats = User::forUnit($user->unit_id)
+                ->with('unit')
                 ->orderBy('name')
                 ->get()
                 ->map(function (User $member) use ($memberAttendanceCounts) {
@@ -446,6 +464,20 @@ class ReportController extends Controller
 
         $user = $request->user();
         $query = Agenda::visibleTo($user)
+            ->select([
+                'id',
+                'created_by',
+                'pimpinan_id',
+                'notulis_id',
+                'judul_rapat',
+                'jenis_rapat',
+                'tipe_rapat',
+                'lokasi_ruang',
+                'waktu_mulai',
+                'waktu_selesai',
+                'status',
+            ])
+            ->selectRaw("CASE WHEN notulensi IS NOT NULL AND TRIM(notulensi) != '' THEN 1 ELSE 0 END AS has_notulen_flag")
             ->with([
                 'creator:id,name',
                 'pimpinan:id,name',
@@ -507,7 +539,7 @@ class ReportController extends Controller
                         default => ucfirst($agenda->status),
                     };
 
-                    $hasNotulen = ! empty(trim(strip_tags((string) $agenda->notulensi)));
+                    $hasNotulen = (bool) $agenda->has_notulen_flag;
                     $statusNotulensi = match (true) {
                         $hasNotulen => 'Lengkap',
                         $agenda->status === 'completed' => 'Belum Diisi',
@@ -585,10 +617,14 @@ class ReportController extends Controller
 
         if ($unitId = $request->input('unit_id')) {
             if ($user->isAdministrator() && $unitId !== 'all') {
-                $query->where(function ($q) use ($unitId) {
+                $uid = (int) $unitId;
+                $query->where(function ($q) use ($uid) {
                     $q->where('is_all_units', true)
-                        ->orWhereHas('units', function ($sub) use ($unitId) {
-                            $sub->where('units.id', (int) $unitId);
+                        ->orWhereHas('units', function ($sub) use ($uid) {
+                            $sub->where('units.id', $uid);
+                        })
+                        ->orWhereHas('invitedUsers', function ($sub) use ($uid) {
+                            $sub->where('users.unit_id', $uid);
                         });
                 });
             }

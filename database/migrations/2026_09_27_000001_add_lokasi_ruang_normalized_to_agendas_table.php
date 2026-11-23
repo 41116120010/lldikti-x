@@ -47,28 +47,24 @@ return new class extends Migration
                 'lokasi_ruang_normalized' => DB::raw("LEFT(LOWER(NULLIF(TRIM(lokasi_ruang), '')), 150)"),
             ]);
 
-        // A duplicate-key error means a previous run already created it, which is
-        // exactly the situation this guard exists for.
-        try {
+        // Guard with Schema::hasIndex() rather than swallowing DDL errors in try/catch,
+        // which aborts the active PostgreSQL migration transaction (SQLSTATE[25P02]).
+        if (! Schema::hasIndex('agendas', 'agendas_ruang_normalized_status_index')) {
             Schema::table('agendas', function (Blueprint $table) {
                 $table->index(
                     ['lokasi_ruang_normalized', 'status'],
                     'agendas_ruang_normalized_status_index'
                 );
             });
-        } catch (\Throwable) {
-            // Index already present.
         }
     }
 
     public function down(): void
     {
-        try {
+        if (Schema::hasIndex('agendas', 'agendas_ruang_normalized_status_index')) {
             Schema::table('agendas', function (Blueprint $table) {
                 $table->dropIndex('agendas_ruang_normalized_status_index');
             });
-        } catch (\Throwable) {
-            // Index was never created.
         }
 
         if (Schema::hasColumn('agendas', 'lokasi_ruang_normalized')) {

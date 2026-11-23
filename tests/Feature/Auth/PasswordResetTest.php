@@ -77,7 +77,7 @@ class PasswordResetTest extends TestCase
         Notification::assertSentTo($this->user, ResetPasswordNotification::class);
     }
 
-    public function test_reset_link_cannot_be_requested_for_inactive_user(): void
+    public function test_reset_link_for_inactive_user_returns_neutral_status_without_sending_mail(): void
     {
         Notification::fake();
 
@@ -92,11 +92,12 @@ class PasswordResetTest extends TestCase
             'identity' => $inactiveUser->nip,
         ]);
 
-        $response->assertSessionHasErrors('identity');
+        $response->assertSessionHas('status');
+        $response->assertSessionHasNoErrors();
         Notification::assertNothingSent();
     }
 
-    public function test_reset_link_request_for_unknown_user_returns_explicit_validation_error(): void
+    public function test_reset_link_request_for_unknown_user_returns_neutral_status_without_enumeration(): void
     {
         Notification::fake();
 
@@ -104,8 +105,8 @@ class PasswordResetTest extends TestCase
             'identity' => 'unknown_nonexistent_user@gmail.com',
         ]);
 
-        $response->assertSessionHasErrors('identity');
-        $response->assertSessionMissing('status');
+        $response->assertSessionHas('status');
+        $response->assertSessionHasNoErrors();
         Notification::assertNothingSent();
     }
 
@@ -245,6 +246,7 @@ class PasswordResetTest extends TestCase
         $this->assertEquals(1, $this->user->tokens()->count());
 
         if (\Illuminate\Support\Facades\Schema::hasTable(config('session.table', 'sessions'))) {
+            config(['session.driver' => 'database']);
             \Illuminate\Support\Facades\DB::table(config('session.table', 'sessions'))->insert([
                 'id' => 'dummy_session_id_123',
                 'user_id' => $this->user->id,
@@ -294,13 +296,13 @@ class PasswordResetTest extends TestCase
         $this->post(route('password.update'), [
             'token' => $token,
             'email' => $this->user->email,
-            'password' => 'FreshCivilServantPass!',
-            'password_confirmation' => 'FreshCivilServantPass!',
+            'password' => 'FreshCivilServantPass123!',
+            'password_confirmation' => 'FreshCivilServantPass123!',
         ]);
 
         $loginResponse = $this->post(route('login.attempt'), [
             'login' => $this->user->username,
-            'password' => 'FreshCivilServantPass!',
+            'password' => 'FreshCivilServantPass123!',
         ]);
 
         $this->assertAuthenticatedAs($this->user);

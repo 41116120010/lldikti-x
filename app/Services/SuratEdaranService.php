@@ -29,86 +29,107 @@ class SuratEdaranService
 
     /**
      * Save or update digital circular letter / meeting invitation.
+     *
+     * Disk uploads happen BEFORE the DB transaction (with rollback cleanup), while
+     * deleting superseded logos and rendering the cached Dompdf PDF run AFTER commit
+     * so DB connections and room advisory locks are never held during PDF generation.
      */
-    public function saveDigitalSurat(Agenda $agenda, array $data, ?Request $request = null): Agenda
+    public function saveDigitalSurat(Agenda $agenda, array $data, ?Request $request = null, bool $generatePdf = true): Agenda
     {
-        return DB::transaction(function () use ($agenda, $data, $request) {
-            $resolved = $agenda->resolved_surat_edaran_config;
-            $customLogoPath = $resolved['custom_logo_path'] ?? null;
+        $resolved = $agenda->resolved_surat_edaran_config;
+        $existingLogoPath = $resolved['custom_logo_path'] ?? null;
+        $customLogoPath = $existingLogoPath;
+        $newUploadedLogoPath = null;
+        $oldLogoToDelete = null;
 
-            // Handle logo reset or upload
-            if ($request?->boolean('reset_custom_logo')) {
-                if ($customLogoPath && Storage::disk('public')->exists($customLogoPath)) {
-                    Storage::disk('public')->delete($customLogoPath);
-                }
-                $customLogoPath = null;
-            } elseif ($request?->hasFile('custom_logo')) {
-                if ($customLogoPath && Storage::disk('public')->exists($customLogoPath)) {
-                    Storage::disk('public')->delete($customLogoPath);
-                }
-                $customLogoPath = $request->file('custom_logo')->store("agendas/{$agenda->id}/logos", 'public');
-            } elseif (! empty($data['custom_logo_path'])) {
-                $customLogoPath = strip_tags((string) $data['custom_logo_path']);
+        if ($request?->boolean('reset_custom_logo')) {
+            if ($existingLogoPath) {
+                $oldLogoToDelete = $existingLogoPath;
+            }
+            $customLogoPath = null;
+        } elseif ($request?->hasFile('custom_logo')) {
+            $newUploadedLogoPath = $request->file('custom_logo')->store("agendas/{$agenda->id}/logos", 'public');
+            $customLogoPath = $newUploadedLogoPath;
+            if ($existingLogoPath && $existingLogoPath !== $newUploadedLogoPath) {
+                $oldLogoToDelete = $existingLogoPath;
+            }
+        } elseif (! empty($data['custom_logo_path'])) {
+            $customLogoPath = strip_tags((string) $data['custom_logo_path']);
+        }
+
+        try {
+            $savedAgenda = DB::transaction(function () use ($agenda, $data, $resolved, $customLogoPath) {
+                $config = [
+                    'template_type' => in_array($data['template_type'] ?? 'undangan', ['undangan', 'edaran'], true)
+                        ? $data['template_type']
+                        : 'undangan',
+                    'show_kop' => isset($data['show_kop']) ? (bool) $data['show_kop'] : ($resolved['show_kop'] ?? true),
+                    'show_logo' => isset($data['show_logo']) ? (bool) $data['show_logo'] : ($resolved['show_logo'] ?? true),
+                    'custom_logo_path' => $customLogoPath,
+                    'instansi_induk' => strip_tags((string) ($data['instansi_induk'] ?? ($resolved['instansi_induk'] ?? "KEMENTERIAN PENDIDIKAN TINGGI,\nSAINS, DAN TEKNOLOGI"))),
+                    'instansi_pelaksana' => strip_tags((string) ($data['instansi_pelaksana'] ?? ($resolved['instansi_pelaksana'] ?? 'LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X'))),
+                    'alamat_kontak' => strip_tags((string) ($data['alamat_kontak'] ?? ($resolved['alamat_kontak'] ?? "Jalan Khatib Sulaiman Padang 25137\nTelepon (0751) 70567376\nLaman lldikti10.kemdiktisaintek.go.id  Pos-el info.lldikti10@kemdiktisaintek.go.id"))),
+                    'nomor_surat' => strip_tags((string) ($data['nomor_surat'] ?? ($resolved['nomor_surat'] ?? ''))),
+                    'sifat' => strip_tags((string) ($data['sifat'] ?? ($resolved['sifat'] ?? 'Biasa'))),
+                    'lampiran' => strip_tags((string) ($data['lampiran'] ?? ($resolved['lampiran'] ?? '-'))),
+                    'perihal' => strip_tags((string) ($data['perihal'] ?? ($resolved['perihal'] ?? ('Undangan Rapat '.$agenda->judul_rapat)))),
+                    'tempat_surat' => strip_tags((string) ($data['tempat_surat'] ?? ($resolved['tempat_surat'] ?? 'Padang'))),
+                    'tanggal_surat' => strip_tags((string) ($data['tanggal_surat'] ?? ($resolved['tanggal_surat'] ?? now()->translatedFormat('d F Y')))),
+                    'tujuan_surat' => strip_tags((string) ($data['tujuan_surat'] ?? ($resolved['tujuan_surat'] ?? ''))),
+                    'pembuka' => Html::sanitize((string) ($data['pembuka'] ?? ($resolved['pembuka'] ?? ''))),
+                    'catatan' => Html::sanitize((string) ($data['catatan'] ?? ($resolved['catatan'] ?? ''))),
+                    'penutup' => Html::sanitize((string) ($data['penutup'] ?? ($resolved['penutup'] ?? ''))),
+                    'signer_role' => strip_tags((string) ($data['signer_role'] ?? ($resolved['signer_role'] ?? 'Kepala'))),
+                    'signer_name' => strip_tags((string) ($data['signer_name'] ?? ($resolved['signer_name'] ?? 'Afdalisma'))),
+                    'signer_nip' => strip_tags((string) ($data['signer_nip'] ?? ($resolved['signer_nip'] ?? '197012051992032002'))),
+                    'signature_mode' => $signatureMode = $this->resolveSignatureModeFromInput($data, $resolved),
+                    'show_signature' => $signatureMode !== 'blank',
+                    'hari_tanggal_text' => strip_tags((string) ($data['hari_tanggal_text'] ?? ($resolved['hari_tanggal_text'] ?? ''))),
+                    'pukul_text' => strip_tags((string) ($data['pukul_text'] ?? ($resolved['pukul_text'] ?? ''))),
+                    'tempat_text' => strip_tags((string) ($data['tempat_text'] ?? ($resolved['tempat_text'] ?? ''))),
+                    'acara_text' => strip_tags((string) ($data['acara_text'] ?? ($resolved['acara_text'] ?? ''))),
+                    'tembusan' => strip_tags((string) ($data['tembusan'] ?? ($resolved['tembusan'] ?? ''))),
+                    'show_lampiran' => isset($data['show_lampiran']) ? (bool) $data['show_lampiran'] : ($resolved['show_lampiran'] ?? false),
+                    'lampiran_title' => trim(strip_tags((string) ($data['lampiran_title'] ?? ($resolved['lampiran_title'] ?? 'Daftar Undangan')))) ?: 'Daftar Undangan',
+                    'lampiran_content' => Html::sanitize((string) ($data['lampiran_content'] ?? ($resolved['lampiran_content'] ?? ''))),
+                ];
+
+                $content = Html::sanitize((string) ($data['surat_edaran_content'] ?? $agenda->surat_edaran_content ?? ''));
+
+                $agenda->update([
+                    'surat_edaran_type' => 'digital',
+                    'surat_edaran_content' => $content,
+                    'surat_edaran_config' => $config,
+                ]);
+                $agenda->refresh();
+
+                ActivityLogger::log(
+                    type: 'UPDATE_AGENDA_CIRCULAR',
+                    description: "Naskah surat dinas rapat '{$agenda->judul_rapat}' berhasil diperbarui.",
+                    targetModel: Agenda::class,
+                    targetId: $agenda->id
+                );
+
+                return $agenda;
+            });
+        } catch (\Throwable $e) {
+            if ($newUploadedLogoPath && Storage::disk('public')->exists($newUploadedLogoPath)) {
+                Storage::disk('public')->delete($newUploadedLogoPath);
             }
 
-            $config = [
-                'template_type' => in_array($data['template_type'] ?? 'undangan', ['undangan', 'edaran'], true)
-                    ? $data['template_type']
-                    : 'undangan',
-                'show_kop' => isset($data['show_kop']) ? (bool) $data['show_kop'] : ($resolved['show_kop'] ?? true),
-                'show_logo' => isset($data['show_logo']) ? (bool) $data['show_logo'] : ($resolved['show_logo'] ?? true),
-                'custom_logo_path' => $customLogoPath,
-                'instansi_induk' => strip_tags((string) ($data['instansi_induk'] ?? ($resolved['instansi_induk'] ?? "KEMENTERIAN PENDIDIKAN TINGGI,\nSAINS, DAN TEKNOLOGI"))),
-                'instansi_pelaksana' => strip_tags((string) ($data['instansi_pelaksana'] ?? ($resolved['instansi_pelaksana'] ?? 'LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X'))),
-                'alamat_kontak' => strip_tags((string) ($data['alamat_kontak'] ?? ($resolved['alamat_kontak'] ?? "Jalan Khatib Sulaiman Padang 25137\nTelepon (0751) 70567376\nLaman lldikti10.kemdiktisaintek.go.id  Pos-el info.lldikti10@kemdiktisaintek.go.id"))),
-                'nomor_surat' => strip_tags((string) ($data['nomor_surat'] ?? ($resolved['nomor_surat'] ?? ''))),
-                'sifat' => strip_tags((string) ($data['sifat'] ?? ($resolved['sifat'] ?? 'Biasa'))),
-                'lampiran' => strip_tags((string) ($data['lampiran'] ?? ($resolved['lampiran'] ?? '-'))),
-                'perihal' => strip_tags((string) ($data['perihal'] ?? ($resolved['perihal'] ?? ('Undangan Rapat '.$agenda->judul_rapat)))),
-                'tempat_surat' => strip_tags((string) ($data['tempat_surat'] ?? ($resolved['tempat_surat'] ?? 'Padang'))),
-                'tanggal_surat' => strip_tags((string) ($data['tanggal_surat'] ?? ($resolved['tanggal_surat'] ?? now()->translatedFormat('d F Y')))),
-                'tujuan_surat' => strip_tags((string) ($data['tujuan_surat'] ?? ($resolved['tujuan_surat'] ?? ''))),
-                'pembuka' => Html::sanitize((string) ($data['pembuka'] ?? ($resolved['pembuka'] ?? ''))),
-                'catatan' => Html::sanitize((string) ($data['catatan'] ?? ($resolved['catatan'] ?? ''))),
-                'penutup' => Html::sanitize((string) ($data['penutup'] ?? ($resolved['penutup'] ?? ''))),
-                'signer_role' => strip_tags((string) ($data['signer_role'] ?? ($resolved['signer_role'] ?? 'Kepala'))),
-                'signer_name' => strip_tags((string) ($data['signer_name'] ?? ($resolved['signer_name'] ?? 'Afdalisma'))),
-                'signer_nip' => strip_tags((string) ($data['signer_nip'] ?? ($resolved['signer_nip'] ?? '197012051992032002'))),
-                'signature_mode' => $signatureMode = $this->resolveSignatureModeFromInput($data, $resolved),
-                'show_signature' => $signatureMode !== 'blank',
-                'hari_tanggal_text' => strip_tags((string) ($data['hari_tanggal_text'] ?? ($resolved['hari_tanggal_text'] ?? ''))),
-                'pukul_text' => strip_tags((string) ($data['pukul_text'] ?? ($resolved['pukul_text'] ?? ''))),
-                'tempat_text' => strip_tags((string) ($data['tempat_text'] ?? ($resolved['tempat_text'] ?? ''))),
-                'acara_text' => strip_tags((string) ($data['acara_text'] ?? ($resolved['acara_text'] ?? ''))),
-                'tembusan' => strip_tags((string) ($data['tembusan'] ?? ($resolved['tembusan'] ?? ''))),
-                'show_lampiran' => isset($data['show_lampiran']) ? (bool) $data['show_lampiran'] : ($resolved['show_lampiran'] ?? false),
-                'lampiran_title' => trim(strip_tags((string) ($data['lampiran_title'] ?? ($resolved['lampiran_title'] ?? 'Daftar Undangan')))) ?: 'Daftar Undangan',
-                'lampiran_content' => Html::sanitize((string) ($data['lampiran_content'] ?? ($resolved['lampiran_content'] ?? ''))),
-            ];
+            throw $e;
+        }
 
-            $content = Html::sanitize((string) ($data['surat_edaran_content'] ?? $agenda->surat_edaran_content ?? ''));
+        if ($oldLogoToDelete && Storage::disk('public')->exists($oldLogoToDelete)) {
+            Storage::disk('public')->delete($oldLogoToDelete);
+        }
 
-            $updatePayload = [
-                'surat_edaran_type' => 'digital',
-                'surat_edaran_content' => $content,
-                'surat_edaran_config' => $config,
-            ];
+        // Auto-generate PDF outside the DB transaction for mobile & download compatibility
+        if ($generatePdf) {
+            $this->generateAndStorePdf($savedAgenda);
+        }
 
-            $agenda->update($updatePayload);
-            $agenda->refresh();
-
-            // Auto-generate PDF and store path for mobile & download compatibility
-            $this->generateAndStorePdf($agenda);
-
-            ActivityLogger::log(
-                type: 'UPDATE_AGENDA_CIRCULAR',
-                description: "Naskah surat dinas rapat '{$agenda->judul_rapat}' berhasil diperbarui.",
-                targetModel: Agenda::class,
-                targetId: $agenda->id
-            );
-
-            return $agenda;
-        });
+        return $savedAgenda;
     }
 
     /**

@@ -376,8 +376,10 @@
                     $showSigner3 = (bool) ($config['show_signer3'] ?? false);
                     $signer3Att = null;
                     if ($showSigner3 && ($config['show_signer3_signature'] ?? false) && !empty($config['signer3_user_id'])) {
-                        $signer3Att = $attendances->getCollection()->firstWhere('user_id', (int) $config['signer3_user_id'])
-                            ?? $agenda->attendances()->with('user')->where('user_id', (int) $config['signer3_user_id'])->first();
+                        $signer3Id = (int) $config['signer3_user_id'];
+                        $signer3Att = $attendances->getCollection()->firstWhere('user_id', $signer3Id)
+                            ?? ($agenda->relationLoaded('attendances') ? $agenda->attendances->firstWhere('user_id', $signer3Id) : null);
+                        $signer3Att?->setRelation('agenda', $agenda);
                     }
                     $s1Prefix = trim((string) ($config['signer1_prefix'] ?? 'Mengetahui,'));
                     $s3Prefix = trim((string) ($config['signer3_prefix'] ?? ''));

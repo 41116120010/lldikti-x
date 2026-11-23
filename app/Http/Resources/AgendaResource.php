@@ -45,7 +45,30 @@ class AgendaResource extends JsonResource
         $currentUser = $request->user();
         $hasNotulensi = ! empty(trim(strip_tags((string) $this->notulensi)));
         $isEligible = $currentUser ? $this->isUserEligible($currentUser) : false;
-        $hasAttended = $currentUser ? $this->hasUserAttended($currentUser) : false;
+
+        // Resolve the current user's attendance ONCE to avoid firing duplicate
+        // EXISTS + SELECT queries per agenda when the attendances relation is unloaded.
+        $myAttendance = null;
+        if ($currentUser !== null) {
+            $myAttendance = $this->relationLoaded('attendances')
+                ? $this->attendances->firstWhere('user_id', $currentUser->id)
+                : $this->attendances()->where('user_id', $currentUser->id)->first();
+            $myAttendance?->setRelation('agenda', $this->resource);
+        }
+        $hasAttended = $myAttendance !== null;
+
+        $isDetailContext = $this->relationLoaded('documentations')
+            || $request->routeIs(
+                'api.v1.agendas.show',
+                'api.v1.agendas.store',
+                'api.v1.agendas.update',
+                'api.v1.agendas.notulen*',
+                'api.v1.agendas.documentations.*',
+                'api.v1.agendas.surat-edaran*',
+                'api.v1.reports.agenda',
+                'api.v1.reports.agenda.*',
+                'api.v1.agendas.portal',
+            );
 
         return [
             'id' => $this->id,
@@ -90,23 +113,12 @@ class AgendaResource extends JsonResource
             'attendances_count' => $this->when(isset($this->attendances_count), (int) ($this->attendances_count ?? 0)),
             'is_eligible' => $isEligible,
             'has_attended' => $hasAttended,
-            'my_attendance' => $this->when($currentUser !== null, function () use ($currentUser) {
-                if ($this->relationLoaded('attendances')) {
-                    $att = $this->attendances->firstWhere('user_id', $currentUser->id);
-                    $att?->setRelation('agenda', $this->resource);
-
-                    return $att ? new AttendanceResource($att) : null;
-                }
-                $att = $this->attendances()->where('user_id', $currentUser->id)->first();
-                $att?->setRelation('agenda', $this->resource);
-
-                return $att ? new AttendanceResource($att) : null;
-            }),
+            'my_attendance' => $this->when($currentUser !== null, fn () => $myAttendance ? new AttendanceResource($myAttendance) : null),
             'has_notulensi' => $hasNotulensi,
-            'notulensi_html' => $this->formatted_notulensi,
-            'kesimpulan_html' => $this->formatted_kesimpulan,
-            'notulensi_raw' => $this->notulensi,
-            'kesimpulan_raw' => $this->kesimpulan,
+            'notulensi_html' => $this->when($isDetailContext, fn () => $this->formatted_notulensi),
+            'kesimpulan_html' => $this->when($isDetailContext, fn () => $this->formatted_kesimpulan),
+            'notulensi_raw' => $this->when($isDetailContext, fn () => $this->notulensi),
+            'kesimpulan_raw' => $this->when($isDetailContext, fn () => $this->kesimpulan),
             'documentations' => DocumentationResource::collection($this->whenLoaded('documentations')),
             'attendances' => $this->whenLoaded('attendances', function () {
                 $this->attendances->each(fn ($att) => $att->setRelation('agenda', $this->resource));

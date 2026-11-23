@@ -4,13 +4,14 @@ namespace App\Providers;
 
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\Paginator;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mailer\SentMessage;
@@ -46,9 +47,13 @@ class AppServiceProvider extends ServiceProvider
                 ->numbers();
         });
 
+        $trustedProxies = config('app.trusted_proxies', '127.0.0.1,::1');
+        TrustProxies::at((is_string($trustedProxies) || is_array($trustedProxies)) && $trustedProxies !== '' && $trustedProxies !== []
+            ? $trustedProxies
+            : ['127.0.0.1', '::1']);
+
         $this->configureBrevoTransport();
         $this->configureRateLimiting();
-        $this->assertDatabaseTimezoneMatchesAppTimezone();
         $this->registerStrictnessGuards();
     }
 
@@ -134,7 +139,33 @@ class AppServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('login', function (Request $request) {
-            return Limit::perMinute(5)->by($request->ip());
+            $identifier = Str::lower(trim((string) (
+                $request->input('login')
+                ?? $request->input('username')
+                ?? $request->input('nip')
+                ?? $request->input('identity')
+                ?? ''
+            )));
+
+            return [
+                Limit::perMinute(5)->by($identifier . '|' . $request->ip()),
+                Limit::perMinute(45)->by($request->ip()),
+            ];
+        });
+
+        RateLimiter::for('forgot-password', function (Request $request) {
+            $identifier = Str::lower(trim((string) (
+                $request->input('identity')
+                ?? $request->input('email')
+                ?? $request->input('nip')
+                ?? $request->input('username')
+                ?? ''
+            )));
+
+            return [
+                Limit::perMinute(5)->by($identifier . '|' . $request->ip()),
+                Limit::perMinute(30)->by($request->ip()),
+            ];
         });
 
         RateLimiter::for('attendance', function (Request $request) {
@@ -148,63 +179,6 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('password', function (Request $request) {
             return Limit::perMinute(5)->by($request->user()?->id ?: $request->ip());
         });
-    }
-
-    /**
-     * Fail fast when the database session timezone and the app timezone disagree.
-     *
-     * Columns are DATETIME (no zone) while the app pins Asia/Jakarta. MySQL and
-     * MariaDB are aligned via the connection `timezone` option, but PostgreSQL
-     * was not configured at all — so on a server whose default TimeZone is UTC,
-     * every stored meeting time silently shifted by seven hours and conflict
-     * detection started rejecting valid bookings. A boot-time assertion turns
-     * that into a clear failure in staging instead of wrong data in production.
-     */
-    private function assertDatabaseTimezoneMatchesAppTimezone(): void
-    {
-        $appTimezone = config('app.timezone');
-
-        if (! is_string($appTimezone) || $appTimezone === '') {
-            return;
-        }
-
-        $now = new \DateTimeImmutable('now', new \DateTimeZone($appTimezone));
-        $expectedOffsetHours = (int) ($now->getOffset() / 3600);
-        $expectedOffset = $now->format('P');
-
-        try {
-            $driver = DB::connection()->getDriverName();
-
-            // PostgreSQL ignores the connection timezone entirely, so the session
-            // has to be told. MySQL and MariaDB are already aligned through the
-            // `timezone` key in config/database.php.
-            if ($driver === 'pgsql') {
-                DB::statement("SET TIME ZONE '{$appTimezone}'");
-            }
-
-            if ($driver === 'sqlite') {
-                return;
-            }
-
-            if ($driver === 'pgsql') {
-                $row = DB::selectOne('SELECT CAST(EXTRACT(TIMEZONE_HOUR FROM NOW()) AS INTEGER) AS offset_hours');
-            } else {
-                $row = DB::selectOne('SELECT CAST(TIMEDIFF(NOW(), UTC_TIMESTAMP()) AS SIGNED) AS offset_hours');
-            }
-            $offsetHours = $row?->offset_hours === null ? null : (int) $row->offset_hours;
-        } catch (\Throwable) {
-            // No database reachable at boot (e.g. warming caches) — skip.
-            return;
-        }
-
-        if ($offsetHours === null || $offsetHours === $expectedOffsetHours) {
-            return;
-        }
-
-        logger()->warning(
-            'Database session timezone does not match APP_TIMEZONE; meeting times may be recorded incorrectly.',
-            ['database_offset_hours' => $offsetHours, 'app_timezone' => $appTimezone],
-        );
     }
 
     /**
@@ -224,7 +198,7 @@ class AppServiceProvider extends ServiceProvider
             return;
         }
 
-        $strict = filter_var(env('SIPERAPAT_STRICT_QUERIES', false), FILTER_VALIDATE_BOOLEAN);
+        $strict = (bool) config('app.strict_queries', false);
 
         if (! $strict) {
             return;

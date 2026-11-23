@@ -30,7 +30,7 @@ Route::prefix('v1')->group(function () {
         ->middleware('throttle:login')
         ->name('api.v1.auth.login');
     Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])
-        ->middleware('throttle:5,1')
+        ->middleware('throttle:forgot-password')
         ->name('api.v1.auth.forgot-password');
     Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])
         ->middleware('throttle:10,1')

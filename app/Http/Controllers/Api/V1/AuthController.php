@@ -16,11 +16,11 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class AuthController extends Controller
 {
+    private const NEUTRAL_FORGOT_PASSWORD_MESSAGE = 'Jika identitas yang Anda masukkan terdaftar dan aktif pada sistem, tautan atur ulang kata sandi telah dikirimkan ke email kedinasan Anda.';
     /**
      * Authenticate user via multi-identifier (NIP/Username) and issue Bearer token.
      */
@@ -62,34 +62,11 @@ class AuthController extends Controller
         $identity = trim((string) $request->validated('identity'));
         $user = User::findByMultiIdentifier($identity, includeEmail: true);
 
-        if (! $user) {
+        if (! $user || ! $user->is_active || empty($user->email)) {
             return response()->json([
-                'success' => false,
-                'message' => 'Identitas (NIP, Username, atau Email) tidak ditemukan dalam data kepegawaian sistem.',
-                'errors' => [
-                    'identity' => ['Identitas (NIP, Username, atau Email) tidak ditemukan dalam data kepegawaian sistem.'],
-                ],
-            ], 422);
-        }
-
-        if (! $user->is_active) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Akun dengan identitas tersebut berstatus non-aktif. Silakan hubungi Administrator Kepegawaian LLDIKTI Wilayah X.',
-                'errors' => [
-                    'identity' => ['Akun dengan identitas tersebut berstatus non-aktif. Silakan hubungi Administrator Kepegawaian LLDIKTI Wilayah X.'],
-                ],
-            ], 422);
-        }
-
-        if (empty($user->email)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Akun Anda belum memiliki alamat email kedinasan terdaftar. Silakan hubungi Administrator Sistem.',
-                'errors' => [
-                    'identity' => ['Akun Anda belum memiliki alamat email kedinasan terdaftar. Silakan hubungi Administrator Sistem.'],
-                ],
-            ], 422);
+                'success' => true,
+                'message' => self::NEUTRAL_FORGOT_PASSWORD_MESSAGE,
+            ]);
         }
 
         $activeMailer = (string) config('mail.default', 'log');
@@ -135,14 +112,9 @@ class AuthController extends Controller
             user: $user
         );
 
-        $maskedEmail = User::maskEmail($user->email);
-
         return response()->json([
             'success' => true,
-            'message' => "Tautan atur ulang kata sandi telah dikirimkan ke email kedinasan terdaftar: {$maskedEmail}. Silakan periksa kotak masuk atau folder spam Anda.",
-            'data' => [
-                'masked_email' => $maskedEmail,
-            ],
+            'message' => self::NEUTRAL_FORGOT_PASSWORD_MESSAGE,
         ]);
     }
 
@@ -151,37 +123,40 @@ class AuthController extends Controller
      */
     public function resetPassword(ResetPasswordRequest $request): JsonResponse
     {
-        $status = Password::broker()->reset(
-            $request->only('email', 'password', 'password_confirmation', 'token'),
-            function (User $user, string $password) {
-                $user->forceFill([
-                    'password' => Hash::make($password),
-                ])->setRememberToken(Str::random(60));
+        $status = DB::transaction(function () use ($request) {
+            return Password::broker()->reset(
+                $request->only('email', 'password', 'password_confirmation', 'token'),
+                function (User $user, string $password) {
+                    $user->forceFill([
+                        'password' => Hash::make($password),
+                        'session_version' => ((int) $user->session_version) + 1,
+                    ])->setRememberToken(Str::random(60));
 
-                $user->save();
+                    $user->save();
 
-                // Strict Rule AGENTS.md §3.6: Revoke all active Sanctum mobile tokens on password change
-                $user->tokens()->delete();
+                    // Strict Rule AGENTS.md §3.6: Revoke all active Sanctum mobile tokens on password change
+                    $user->tokens()->delete();
 
-                // Revoke all existing web sessions across devices (SESSION_DRIVER=database)
-                if (Schema::hasTable(config('session.table', 'sessions'))) {
-                    DB::table(config('session.table', 'sessions'))
-                        ->where('user_id', $user->id)
-                        ->delete();
+                    // Revoke database sessions cleanly when SESSION_DRIVER=database
+                    if (config('session.driver') === 'database') {
+                        DB::table((string) config('session.table', 'sessions'))
+                            ->where('user_id', $user->id)
+                            ->delete();
+                    }
+
+                    ActivityLogger::log(
+                        type: 'AUTH_PASSWORD_RESET',
+                        description: 'Berhasil mengatur ulang kata sandi melalui API Mobile dan mencabut seluruh sesi token aktif.',
+                        targetModel: User::class,
+                        targetId: $user->id,
+                        properties: ['channel' => 'api'],
+                        user: $user
+                    );
+
+                    event(new PasswordReset($user));
                 }
-
-                ActivityLogger::log(
-                    type: 'AUTH_PASSWORD_RESET',
-                    description: 'Berhasil mengatur ulang kata sandi melalui API Mobile dan mencabut seluruh sesi token aktif.',
-                    targetModel: User::class,
-                    targetId: $user->id,
-                    properties: ['channel' => 'api'],
-                    user: $user
-                );
-
-                event(new PasswordReset($user));
-            }
-        );
+            );
+        });
 
         if ($status === Password::PASSWORD_RESET) {
             return response()->json([

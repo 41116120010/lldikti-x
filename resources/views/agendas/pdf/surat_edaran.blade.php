@@ -285,19 +285,19 @@
 
         @if(!empty($config['pembuka']))
             <div class="prose-content">
-                {!! $config['pembuka'] !!}
+                {!! \App\Support\Html::sanitize((string) $config['pembuka']) !!}
             </div>
         @endif
 
         @if(!empty($agenda->surat_edaran_content))
             <div class="prose-content">
-                {!! $agenda->surat_edaran_content !!}
+                {!! \App\Support\Html::sanitize((string) $agenda->surat_edaran_content) !!}
             </div>
         @endif
 
         @if(!empty($config['penutup']))
             <div class="prose-content">
-                {!! $config['penutup'] !!}
+                {!! \App\Support\Html::sanitize((string) $config['penutup']) !!}
             </div>
         @endif
 
@@ -367,7 +367,7 @@
         {{-- Alinea Pembuka (P#5–6: diakhiri kata "pada") --}}
         @if(!empty($config['pembuka']))
             <div class="prose-content">
-                {!! $config['pembuka'] !!}
+                {!! \App\Support\Html::sanitize((string) $config['pembuka']) !!}
             </div>
         @else
             <p>
@@ -401,20 +401,20 @@
 
         @if(!empty($agenda->surat_edaran_content))
             <div class="prose-content">
-                {!! $agenda->surat_edaran_content !!}
+                {!! \App\Support\Html::sanitize((string) $agenda->surat_edaran_content) !!}
             </div>
         @endif
 
         @if(!empty($config['catatan']))
             <div class="prose-content">
-                {!! $config['catatan'] !!}
+                {!! \App\Support\Html::sanitize((string) $config['catatan']) !!}
             </div>
         @endif
 
         {{-- Alinea Penutup (P#10–11) --}}
         @if(!empty($config['penutup']))
             <div class="prose-content">
-                {!! $config['penutup'] !!}
+                {!! \App\Support\Html::sanitize((string) $config['penutup']) !!}
             </div>
         @else
             <p>
@@ -480,7 +480,7 @@
             <div style="margin: 16pt 0 10pt 0;">{{ $lampiranTitle }}</div>
 
             <div class="prose-content">
-                {!! $config['lampiran_content'] !!}
+                {!! \App\Support\Html::sanitize((string) $config['lampiran_content']) !!}
             </div>
         </div>
     @endif

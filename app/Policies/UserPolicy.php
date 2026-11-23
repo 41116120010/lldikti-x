@@ -23,11 +23,11 @@ class UserPolicy
             return true;
         }
 
-        if ($user->isAdmin() && $user->unit_id !== null && $user->unit_id === $target->unit_id) {
+        if ($user->isAdmin() && $user->unit_id !== null && (int) $user->unit_id === (int) $target->unit_id) {
             return true;
         }
 
-        return $user->id === $target->id;
+        return (int) $user->id === (int) $target->id;
     }
 
     /**
@@ -48,11 +48,11 @@ class UserPolicy
         }
 
         // Admin Unit can only update users within their own unit and cannot modify Superadmin accounts
-        if ($user->isAdmin() && $user->unit_id !== null && $user->unit_id === $target->unit_id) {
-            return !$target->isAdministrator();
+        if ($user->isAdmin() && $user->unit_id !== null && (int) $user->unit_id === (int) $target->unit_id) {
+            return ! $target->isAdministrator();
         }
 
-        return $user->id === $target->id;
+        return false;
     }
 
     /**
@@ -61,7 +61,7 @@ class UserPolicy
     public function delete(User $user, User $target): bool
     {
         // Cannot delete self
-        if ($user->id === $target->id) {
+        if ((int) $user->id === (int) $target->id) {
             return false;
         }
 
@@ -70,8 +70,8 @@ class UserPolicy
         }
 
         // Admin Unit can only delete users in their own unit and cannot delete Superadmin
-        if ($user->isAdmin() && $user->unit_id !== null && $user->unit_id === $target->unit_id) {
-            return !$target->isAdministrator();
+        if ($user->isAdmin() && $user->unit_id !== null && (int) $user->unit_id === (int) $target->unit_id) {
+            return ! $target->isAdministrator();
         }
 
         return false;

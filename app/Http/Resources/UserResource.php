@@ -17,9 +17,10 @@ class UserResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $isSingleUserStatsRoute = $request->routeIs('api.v1.profile.*', 'api.v1.auth.me', 'api.v1.users.show');
         $isProfileContext = $request->routeIs('api.v1.profile.*', 'api.v1.auth.me')
-            || $request->boolean('with_stats')
-            || ($request->user() && $request->user()->id === $this->id && $request->routeIs('api.v1.auth.*'));
+            || ($isSingleUserStatsRoute && $request->boolean('with_stats'))
+            || ($request->user() && (int) $request->user()->id === (int) $this->id && $request->routeIs('api.v1.auth.*'));
 
         return [
             'id' => $this->id,
@@ -46,23 +47,27 @@ class UserResource extends JsonResource
     }
 
     /**
-     * Resolve attendance statistics for the user profile view.
+     * Resolve attendance statistics for the user profile view (aligned with Opsi A eligibility).
      */
     protected function resolveAttendanceStats(): array
     {
         $user = $this->resource;
 
-        // Total agendas relevant to this user
-        $totalAgendas = Agenda::visibleTo($user)->count();
-        $completedAgendas = Agenda::visibleTo($user)->where('status', 'completed')->count();
+        // Total agendas where this user is genuinely eligible to attend
+        $eligibleBase = Agenda::whereUserEligible($user);
+        $totalAgendas = (clone $eligibleBase)->count();
+        $completedEligibleSub = (clone $eligibleBase)->where('status', 'completed');
+        $completedAgendas = (clone $completedEligibleSub)->count();
 
         // Total attendances recorded by this user
         $totalAttended = $user->attendances()->count();
 
-        // Attendances in completed agendas
-        $completedAttended = $user->attendances()
-            ->whereHas('agenda', fn ($q) => $q->where('status', 'completed'))
-            ->count();
+        // Attendances in eligible completed agendas
+        $completedAttended = $completedAgendas === 0
+            ? 0
+            : $user->attendances()
+                ->whereIn('agenda_id', (clone $completedEligibleSub)->select('agendas.id'))
+                ->count();
 
         $attendanceRate = $completedAgendas === 0
             ? 100.0

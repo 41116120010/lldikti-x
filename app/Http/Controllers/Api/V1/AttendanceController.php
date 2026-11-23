@@ -27,8 +27,8 @@ class AttendanceController extends Controller
     {
         $user = $request->user();
 
-        // Agendas currently open for attendance
-        $ongoingAgendas = Agenda::visibleTo($user)
+        // Agendas currently open for attendance (bounded for production safety)
+        $ongoingAgendas = Agenda::accessibleTo($user)
             ->where('status', 'ongoing')
             ->with([
                 'creator.unit',
@@ -40,19 +40,30 @@ class AttendanceController extends Controller
             ])
             ->withCount('attendances')
             ->orderBy('waktu_mulai', 'desc')
+            ->take(50)
             ->get();
 
-        // Upcoming scheduled meetings that have not passed yet
-        $scheduledAgendas = Agenda::visibleTo($user)
+        // Upcoming scheduled meetings that have not passed yet (preload invitedUsers & attendances to prevent N+1)
+        $scheduledAgendas = Agenda::accessibleTo($user)
             ->upcoming()
-            ->with(['creator.unit', 'pimpinan.unit', 'notulis.unit', 'units'])
+            ->with([
+                'creator.unit',
+                'pimpinan.unit',
+                'notulis.unit',
+                'units',
+                'invitedUsers' => fn ($q) => $q->where('users.id', $user->id),
+                'attendances' => fn ($q) => $q->where('user_id', $user->id),
+            ])
+            ->withCount('attendances')
             ->orderBy('waktu_mulai', 'asc')
             ->take(10)
             ->get();
 
-        // Personal recent attendances
+        Agenda::preloadTotalInvited($ongoingAgendas->concat($scheduledAgendas));
+
+        // Personal recent attendances (preload agenda roles so AttendanceResource::nomor_ba never lazy-loads)
         $recentAttendances = Attendance::where('user_id', $user->id)
-            ->with(['agenda.creator.unit'])
+            ->with(['agenda.creator.unit', 'agenda.pimpinan', 'agenda.notulis', 'user.unit'])
             ->latest('signed_at')
             ->take(5)
             ->get();
@@ -211,7 +222,7 @@ class AttendanceController extends Controller
         $perPage = min(max((int) $request->query('per_page', 15), 1), 50);
 
         $query = Attendance::where('user_id', $user->id)
-            ->with(['agenda.creator.unit', 'agenda.units']);
+            ->with(['agenda.creator.unit', 'agenda.pimpinan', 'agenda.notulis', 'agenda.units', 'user.unit']);
 
         // 1. Filter Search (Judul Rapat, Lokasi Ruang, atau Nomor BA/ID)
         if ($request->filled('search')) {
@@ -365,6 +376,10 @@ class AttendanceController extends Controller
         $perPage = min(max((int) $request->query('per_page', 25), 1), 100);
         $status = $request->query('status', 'all');
 
+        $agenda->loadMissing(['creator', 'pimpinan', 'notulis', 'units']);
+        $agenda->loadCount('attendances');
+        Agenda::preloadTotalInvited(collect([$agenda]));
+
         $summary = [
             'total_invited' => $agenda->total_invited,
             'total_attended' => $agenda->total_attended,
@@ -490,7 +505,7 @@ class AttendanceController extends Controller
     {
         Gate::authorize('view', $attendance);
 
-        $attendance->load(['user.unit', 'agenda.creator.unit', 'agenda.units']);
+        $attendance->load(['user.unit', 'agenda.creator.unit', 'agenda.pimpinan', 'agenda.notulis', 'agenda.units']);
 
         return response()->json([
             'success' => true,

@@ -40,10 +40,11 @@ class AttendancePolicy
                 return false;
             }
 
+            $creatorUnitId = $agenda->creatorUnitId();
+
             if (
                 (int) $agenda->created_by === (int) $user->id
-                || ($user->unit_id !== null && $agenda->creatorUnitId() === $user->unit_id)
-                || ($user->unit_id !== null && $attendance->attendeeUnitId() === $user->unit_id)
+                || ($user->unit_id !== null && $creatorUnitId !== null && (int) $creatorUnitId === (int) $user->unit_id)
                 || $agenda->is_all_units
             ) {
                 return true;
@@ -51,8 +52,8 @@ class AttendancePolicy
 
             if ($user->unit_id !== null) {
                 return $agenda->relationLoaded('units')
-                    ? $agenda->units->contains('id', $user->unit_id)
-                    : $agenda->units()->where('units.id', $user->unit_id)->exists();
+                    ? $agenda->units->contains('id', (int) $user->unit_id)
+                    : $agenda->units()->where('units.id', (int) $user->unit_id)->exists();
             }
         }
 
@@ -64,6 +65,10 @@ class AttendancePolicy
      */
     public function checkIn(User $user, Agenda $agenda): bool
     {
+        if (! $user->is_active) {
+            return false;
+        }
+
         // 1. Agenda must be ongoing
         if ($agenda->status !== 'ongoing') {
             return false;
@@ -74,8 +79,8 @@ class AttendancePolicy
             return false;
         }
 
-        // 3. User must be eligible based on unit (Administrator has global attendance authority)
-        if (!$user->isAdministrator() && !$agenda->isUserEligible($user)) {
+        // 3. User must be eligible based on unit/role/invitation
+        if (! $agenda->isUserEligible($user)) {
             return false;
         }
 

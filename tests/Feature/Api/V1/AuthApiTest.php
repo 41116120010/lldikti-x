@@ -235,14 +235,14 @@ class AuthApiTest extends TestCase
 
         ActivityLog::create([
             'user_id' => $user->id,
-            'activity_type' => 'AUTH_LOGIN_TEST',
+            'activity_type' => 'AUTH_LOGIN',
             'description' => 'Login aktivitas pribadi.',
             'created_at' => now(),
         ]);
 
         ActivityLog::create([
             'user_id' => $user->id,
-            'activity_type' => 'RECORD_ATTENDANCE_TEST',
+            'activity_type' => 'RECORD_ATTENDANCE',
             'description' => 'Presensi aktivitas pribadi.',
             'created_at' => now(),
         ]);
@@ -311,8 +311,8 @@ class AuthApiTest extends TestCase
             ->assertJsonStructure([
                 'success',
                 'message',
-                'data' => ['masked_email'],
-            ]);
+            ])
+            ->assertJsonMissingPath('data.masked_email');
 
         Notification::assertSentTo($user, ResetPasswordNotification::class);
     }
@@ -327,6 +327,7 @@ class AuthApiTest extends TestCase
         $this->assertEquals(1, $user->tokens()->count());
 
         if (Schema::hasTable(config('session.table', 'sessions'))) {
+            config(['session.driver' => 'database']);
             DB::table(config('session.table', 'sessions'))->where('user_id', $user->id)->delete();
             DB::table(config('session.table', 'sessions'))->insert([
                 'id' => 'dummy_api_session_456',

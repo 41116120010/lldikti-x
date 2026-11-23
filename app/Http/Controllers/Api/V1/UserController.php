@@ -27,12 +27,8 @@ class UserController extends Controller
         $targetAgenda = $agendaId ? Agenda::find((int) $agendaId) : null;
 
         $canManageForAgenda = $targetAgenda !== null && Gate::allows('manageParticipants', $targetAgenda);
-        $isActivePimpinan = $currentUser !== null && Agenda::query()
-            ->where('pimpinan_id', $currentUser->id)
-            ->whereIn('status', ['scheduled', 'ongoing'])
-            ->exists();
 
-        if (! Gate::allows('create', Agenda::class) && ! $canManageForAgenda && ! $isActivePimpinan) {
+        if (! Gate::allows('create', Agenda::class) && ! $canManageForAgenda) {
             Gate::authorize('create', Agenda::class);
         }
 
@@ -55,7 +51,7 @@ class UserController extends Controller
             $query->where('unit_id', (int) $unitId);
         }
 
-        $candidates = $query->orderBy('name', 'asc')->get();
+        $candidates = $query->orderBy('name', 'asc')->limit(500)->get();
 
         return response()->json([
             'success' => true,
@@ -141,12 +137,20 @@ class UserController extends Controller
             $scopedBaseQuery->where('unit_id', $currentUser->unit_id);
         }
 
-        $totalUsers = (clone $scopedBaseQuery)->count();
-        $activeUsers = (clone $scopedBaseQuery)->where('is_active', true)->count();
-        $inactiveUsers = (clone $scopedBaseQuery)->where('is_active', false)->count();
-        $adminUsers = (clone $scopedBaseQuery)->whereIn('role', ['administrator', 'admin'])->count();
-        $staffUsers = (clone $scopedBaseQuery)->where('role', 'staff')->count();
-        $activeUnits = \App\Models\Unit::where('is_active', true)->count();
+        $userStats = (clone $scopedBaseQuery)
+            ->selectRaw('COUNT(*) AS total_users')
+            ->selectRaw('COALESCE(SUM(CASE WHEN is_active THEN 1 ELSE 0 END), 0) AS active_users')
+            ->selectRaw('COALESCE(SUM(CASE WHEN NOT is_active THEN 1 ELSE 0 END), 0) AS inactive_users')
+            ->selectRaw("COALESCE(SUM(CASE WHEN role IN ('administrator', 'admin') THEN 1 ELSE 0 END), 0) AS admin_users")
+            ->selectRaw("COALESCE(SUM(CASE WHEN role = 'staff' THEN 1 ELSE 0 END), 0) AS staff_users")
+            ->first();
+
+        $totalUsers = (int) ($userStats->total_users ?? 0);
+        $activeUsers = (int) ($userStats->active_users ?? 0);
+        $inactiveUsers = (int) ($userStats->inactive_users ?? 0);
+        $adminUsers = (int) ($userStats->admin_users ?? 0);
+        $staffUsers = (int) ($userStats->staff_users ?? 0);
+        $activeUnits = \App\Models\Unit::cachedActive()->count();
 
         // Calculate institutional / scoped unit attendance rate
         $attendanceMetrics = AttendanceMetricsService::forDashboardOrReport($currentUser);
@@ -219,7 +223,9 @@ class UserController extends Controller
 
         $currentUser = $request->user();
         $validated = $request->validated();
-        $isActive = $request->boolean('is_active', true);
+        $isActive = ($request->has('is_active') || $request->has('status'))
+            ? $request->boolean('is_active')
+            : null;
 
         $userService->updateUser($user, $currentUser, $validated, $isActive);
 

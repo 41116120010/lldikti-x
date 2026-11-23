@@ -55,6 +55,34 @@ class AgendaConflictService
         }
 
         $lockName = self::roomLockName($room);
+        $driver = DB::connection()->getDriverName();
+
+        // On PostgreSQL, use transaction-scoped pg_advisory_xact_lock with a bounded
+        // SET LOCAL lock_timeout so the lock is auto-released on commit/rollback and
+        // remains safe under PgBouncer transaction pooling.
+        if ($driver === 'pgsql') {
+            return DB::transaction(function () use ($lockName, $data, $ignoreAgendaId, $user, $callback) {
+                try {
+                    DB::statement("SET LOCAL lock_timeout = '".self::LOCK_TIMEOUT_SECONDS."s'");
+                    DB::select('SELECT pg_advisory_xact_lock(CAST(hashtext(CAST(? AS text)) AS bigint))', [$lockName]);
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('Gagal mengambil pg_advisory_xact_lock ruangan di PostgreSQL', [
+                        'lock' => $lockName,
+                        'error' => $e->getMessage(),
+                    ]);
+
+                    throw new \DomainException('Ruang sedang diakses oleh proses lain. Silakan coba kembali beberapa saat lagi.');
+                }
+
+                $result = self::checkConflicts($data, $ignoreAgendaId, $user);
+                if ($result['has_conflicts']) {
+                    throw ValidationException::withMessages($result['errors']);
+                }
+
+                return $callback();
+            });
+        }
+
         $usesSessionLock = self::acquireRoomLock($lockName);
 
         try {
@@ -81,9 +109,10 @@ class AgendaConflictService
     }
 
     /**
-     * Ambil advisory lock. Mengembalikan true bila lock bersifat session-level dan
-     * harus dilepas manual (MySQL/MariaDB dan PostgreSQL session-level), false untuk
-     * driver yang tidak mendukung advisory lock (misal SQLite).
+     * Ambil advisory lock untuk MySQL/MariaDB. Mengembalikan true bila lock bersifat
+     * session-level dan harus dilepas manual, false untuk driver tanpa advisory lock (SQLite).
+     *
+     * @throws \DomainException Jika lock ruangan gagal diperoleh atau timeout.
      */
     private static function acquireRoomLock(string $lockName): bool
     {
@@ -93,57 +122,36 @@ class AgendaConflictService
             return false;
         }
 
-        if ($driver === 'pgsql') {
-            // pg_advisory_lock bersifat session-level sehingga aktif melintasi seluruh
-            // proses validasi konflik hingga penyimpanan transaksi selesai,
-            // dan dilepas secara deterministik pada blok finally via pg_advisory_unlock.
-            // Gunakan standar SQL CAST(? AS text) dan CAST(... AS bigint)
-            // agar kompatibel dengan PDO PostgreSQL tanpa bentrok tanda titik dua ganda (::).
-            try {
-                DB::select('SELECT pg_advisory_lock(CAST(hashtext(CAST(? AS text)) AS bigint))', [$lockName]);
-                return true;
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('Gagal mengambil pg_advisory_lock ruangan di PostgreSQL', [
-                    'lock' => $lockName,
-                    'error' => $e->getMessage(),
-                ]);
-                return false;
-            }
-        }
-
         try {
             $row = DB::selectOne('SELECT GET_LOCK(?, ?) AS acquired', [$lockName, self::LOCK_TIMEOUT_SECONDS]);
 
             if (! $row || (int) $row->acquired !== 1) {
-                throw ValidationException::withMessages([
-                    'lokasi_ruang' => ['Ruang sedang diakses oleh proses lain. Silakan coba kembali beberapa saat lagi.'],
-                ]);
+                throw new \DomainException('Ruang sedang diakses oleh proses lain. Silakan coba kembali beberapa saat lagi.');
             }
 
             return true;
-        } catch (ValidationException $e) {
+        } catch (\DomainException $e) {
             throw $e;
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Gagal mengambil GET_LOCK ruangan di MySQL/MariaDB', [
                 'lock' => $lockName,
                 'error' => $e->getMessage(),
             ]);
-            return false;
+
+            throw new \DomainException('Ruang sedang diakses oleh proses lain. Silakan coba kembali beberapa saat lagi.');
         }
     }
 
     /**
-     * Lepas session-level advisory lock. Best-effort: bila koneksi sudah hilang,
-     * PostgreSQL dan MySQL akan membersihkannya sendiri saat koneksi ditutup.
+     * Lepas session-level advisory lock (MySQL/MariaDB). Best-effort: bila koneksi sudah
+     * hilang, server database akan membersihkannya otomatis saat koneksi ditutup.
      */
     private static function releaseRoomLock(string $lockName): void
     {
         $driver = DB::connection()->getDriverName();
 
         try {
-            if ($driver === 'pgsql') {
-                DB::select('SELECT pg_advisory_unlock(CAST(hashtext(CAST(? AS text)) AS bigint))', [$lockName]);
-            } elseif ($driver === 'mysql' || $driver === 'mariadb') {
+            if ($driver === 'mysql' || $driver === 'mariadb') {
                 DB::selectOne('SELECT RELEASE_LOCK(?) AS released', [$lockName]);
             }
         } catch (\Throwable) {

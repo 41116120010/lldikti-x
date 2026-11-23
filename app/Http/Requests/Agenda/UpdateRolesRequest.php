@@ -4,6 +4,7 @@ namespace App\Http\Requests\Agenda;
 
 use App\Models\Agenda;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 use RuntimeException;
 
 /**
@@ -37,7 +38,7 @@ class UpdateRolesRequest extends FormRequest
         $rules = [];
 
         foreach (self::roleFields() as $field) {
-            $rules[$field] = ['nullable', 'integer', 'exists:users,id'];
+            $rules[$field] = ['nullable', 'integer', Rule::exists('users', 'id')->where('is_active', true)];
         }
 
         return $rules;

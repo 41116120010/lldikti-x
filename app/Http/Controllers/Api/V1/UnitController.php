@@ -19,6 +19,11 @@ class UnitController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $currentUser = $request->user();
+        if (! $currentUser || (! $currentUser->isAdministrator() && ! $currentUser->isAdmin())) {
+            abort(403, 'Anda tidak memiliki hak akses untuk melihat daftar unit kerja.');
+        }
+
         $query = Unit::withCount(['users', 'agendas']);
 
         // Search: Name, Code, Description
@@ -40,9 +45,14 @@ class UnitController extends Controller
             }
         }
 
-        $totalUnits = Unit::count();
-        $activeUnits = Unit::where('is_active', true)->count();
-        $inactiveUnits = Unit::where('is_active', false)->count();
+        $unitCounts = Unit::query()
+            ->selectRaw('COUNT(*) AS total_units')
+            ->selectRaw('COALESCE(SUM(CASE WHEN is_active THEN 1 ELSE 0 END), 0) AS active_units')
+            ->selectRaw('COALESCE(SUM(CASE WHEN NOT is_active THEN 1 ELSE 0 END), 0) AS inactive_units')
+            ->first();
+        $totalUnits = (int) ($unitCounts->total_units ?? 0);
+        $activeUnits = (int) ($unitCounts->active_units ?? 0);
+        $inactiveUnits = (int) ($unitCounts->inactive_units ?? 0);
         $totalUsersAssigned = \App\Models\User::whereNotNull('unit_id')->count();
 
         $summary = [

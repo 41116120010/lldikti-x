@@ -33,23 +33,7 @@ class AgendaController extends Controller
     {
         $user = $request->user();
 
-        $query = Agenda::visibleTo($user);
-
-        // Staff should not see draft or cancelled agendas unless designated
-        if ($user->isStaff()) {
-            $query->whereNotIn('status', ['draft', 'cancelled']);
-
-            // Aturan Kerahasiaan Rapat: Staf hanya dapat melihat agenda berstatus selesai (completed)
-            // apabila tercatat telah menghadiri rapat tersebut atau ditugaskan sebagai pimpinan/notulis
-            $query->where(function (Builder $q) use ($user) {
-                $q->where('status', '!=', 'completed')
-                    ->orWhere('pimpinan_id', $user->id)
-                    ->orWhere('notulis_id', $user->id)
-                    ->orWhereHas('attendances', function (Builder $attQuery) use ($user) {
-                        $attQuery->where('user_id', $user->id);
-                    });
-            });
-        }
+        $query = Agenda::accessibleTo($user);
 
         // Filter: Tipe Rapat (daring/online, luring/offline, hybrid)
         if ($request->filled('tipe_rapat')) {
@@ -148,14 +132,29 @@ class AgendaController extends Controller
     {
         Gate::authorize('create', Agenda::class);
 
-        $agenda = $agendaService->createAgenda(
-            creator: $request->user(),
-            validated: $request->validated(),
-            isAllUnits: $request->boolean('is_all_units', true),
-            suratEdaran: $request->file('surat_edaran')
-        );
+        try {
+            $agenda = $agendaService->createAgenda(
+                creator: $request->user(),
+                validated: $request->validated(),
+                isAllUnits: $request->boolean('is_all_units', true),
+                suratEdaran: $request->file('surat_edaran')
+            );
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
 
-        $agenda->load(['creator.unit', 'pimpinan.unit', 'notulis.unit', 'units', 'invitedUsers.unit']);
+        $userId = $request->user()?->id;
+        $agenda->load([
+            'creator.unit',
+            'pimpinan.unit',
+            'notulis.unit',
+            'units',
+            'invitedUsers.unit',
+            'attendances' => fn ($q) => $q->where('user_id', $userId),
+        ])->loadCount('attendances');
 
         return response()->json([
             'success' => true,
@@ -230,7 +229,16 @@ class AgendaController extends Controller
             ], 422);
         }
 
-        $agenda->load(['creator.unit', 'pimpinan.unit', 'notulis.unit', 'units', 'invitedUsers.unit', 'documentations']);
+        $userId = $request->user()?->id;
+        $agenda->load([
+            'creator.unit',
+            'pimpinan.unit',
+            'notulis.unit',
+            'units',
+            'invitedUsers.unit',
+            'documentations',
+            'attendances' => fn ($q) => $q->where('user_id', $userId),
+        ])->loadCount('attendances');
 
         return response()->json([
             'success' => true,
@@ -310,7 +318,16 @@ class AgendaController extends Controller
         $validated = $request->validated();
         $agenda = $suratEdaranService->saveDigitalSurat($agenda, $validated, $request);
 
-        $agenda->load(['creator.unit', 'pimpinan.unit', 'notulis.unit', 'units', 'invitedUsers.unit', 'documentations']);
+        $userId = $request->user()?->id;
+        $agenda->load([
+            'creator.unit',
+            'pimpinan.unit',
+            'notulis.unit',
+            'units',
+            'invitedUsers.unit',
+            'documentations',
+            'attendances' => fn ($q) => $q->where('user_id', $userId),
+        ])->loadCount('attendances');
 
         return response()->json([
             'success' => true,
@@ -329,7 +346,7 @@ class AgendaController extends Controller
      */
     public function updateSuratEdaran(Request $request, Agenda $agenda, AgendaService $agendaService): JsonResponse
     {
-        Gate::authorize('update', $agenda);
+        Gate::authorize('manageCircular', $agenda);
 
         $request->validate([
             'surat_edaran' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:5120'],
@@ -340,7 +357,16 @@ class AgendaController extends Controller
             suratEdaran: $request->file('surat_edaran')
         );
 
-        $agenda->load(['creator.unit', 'pimpinan.unit', 'notulis.unit', 'units', 'invitedUsers.unit', 'documentations']);
+        $userId = $request->user()?->id;
+        $agenda->load([
+            'creator.unit',
+            'pimpinan.unit',
+            'notulis.unit',
+            'units',
+            'invitedUsers.unit',
+            'documentations',
+            'attendances' => fn ($q) => $q->where('user_id', $userId),
+        ])->loadCount('attendances');
 
         return response()->json([
             'success' => true,
@@ -394,7 +420,15 @@ class AgendaController extends Controller
             ], 422);
         }
 
-        $agenda->load(['creator.unit', 'pimpinan.unit', 'notulis.unit', 'units', 'invitedUsers.unit']);
+        $userId = $request->user()?->id;
+        $agenda->load([
+            'creator.unit',
+            'pimpinan.unit',
+            'notulis.unit',
+            'units',
+            'invitedUsers.unit',
+            'attendances' => fn ($q) => $q->where('user_id', $userId),
+        ])->loadCount('attendances');
 
         return response()->json([
             'success' => true,
@@ -421,7 +455,10 @@ class AgendaController extends Controller
             ], 422);
         }
 
-        $updated->loadCount('attendances');
+        $userId = $request->user()?->id;
+        $updated->load([
+            'attendances' => fn ($q) => $q->where('user_id', $userId),
+        ])->loadCount('attendances');
 
         return response()->json([
             'success' => true,
@@ -438,7 +475,15 @@ class AgendaController extends Controller
         Gate::authorize('manageStatus', $agenda);
 
         $agendaService->updateRoles($agenda, $request->roles());
-        $agenda->refresh()->load(['creator.unit', 'pimpinan.unit', 'notulis.unit', 'units', 'invitedUsers.unit']);
+        $userId = $request->user()?->id;
+        $agenda->refresh()->load([
+            'creator.unit',
+            'pimpinan.unit',
+            'notulis.unit',
+            'units',
+            'invitedUsers.unit',
+            'attendances' => fn ($q) => $q->where('user_id', $userId),
+        ])->loadCount('attendances');
 
         return response()->json([
             'success' => true,
@@ -468,6 +513,8 @@ class AgendaController extends Controller
             ->with('user.unit')
             ->orderBy('signed_at', 'asc')
             ->get();
+        $attendances->each(fn ($att) => $att->setRelation('agenda', $agenda));
+        $agenda->setRelation('attendances', $attendances);
 
         return response()->json([
             'success' => true,
@@ -514,6 +561,7 @@ class AgendaController extends Controller
             request: $request,
         );
 
+        $userId = $request->user()?->id;
         $agenda->refresh()->load([
             'creator.unit',
             'pimpinan.unit',
@@ -521,7 +569,8 @@ class AgendaController extends Controller
             'units',
             'invitedUsers.unit',
             'documentations',
-        ]);
+            'attendances' => fn ($q) => $q->where('user_id', $userId),
+        ])->loadCount('attendances');
 
         return response()->json([
             'success' => true,
@@ -565,6 +614,7 @@ class AgendaController extends Controller
             ],
         );
 
+        $userId = $request->user()?->id;
         $agenda->refresh()->load([
             'creator.unit',
             'pimpinan.unit',
@@ -572,7 +622,8 @@ class AgendaController extends Controller
             'units',
             'invitedUsers.unit',
             'documentations',
-        ]);
+            'attendances' => fn ($q) => $q->where('user_id', $userId),
+        ])->loadCount('attendances');
 
         return response()->json([
             'success' => true,

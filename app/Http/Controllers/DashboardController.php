@@ -18,11 +18,11 @@ class DashboardController extends Controller
     public function index(): View
     {
         $user = Auth::user();
+        $user->loadMissing('unit');
 
-        // Aggregate the status tallies in a single pass. The simple equalities
-        // collapse into one query; `upcoming` keeps its own because its predicate
-        // is a date comparison rather than an equality.
-        $agendaCounts = Agenda::visibleTo($user)
+        // Aggregate the status tallies in a single pass using accessibleTo() so staff
+        // KPI cards never count confidential draft/cancelled/unattended-completed meetings.
+        $agendaCounts = Agenda::accessibleTo($user)
             ->selectRaw('COUNT(*) AS total')
             ->selectRaw("SUM(CASE WHEN status = 'ongoing' THEN 1 ELSE 0 END) AS ongoing")
             ->selectRaw("SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed")
@@ -32,7 +32,7 @@ class DashboardController extends Controller
             'total_agendas'     => (int) ($agendaCounts->total ?? 0),
             'ongoing_agendas'   => (int) ($agendaCounts->ongoing ?? 0),
             'completed_agendas' => (int) ($agendaCounts->completed ?? 0),
-            'upcoming_agendas'  => Agenda::visibleTo($user)->upcoming()->count(),
+            'upcoming_agendas'  => Agenda::accessibleTo($user)->upcoming()->count(),
         ];
 
         if ($user->isAdministrator()) {
@@ -59,12 +59,11 @@ class DashboardController extends Controller
         // and holds at most one row per agenda. Loading it whole would drag
         // selfie_path, signature_path, ip_address and user_agent (TEXT) for every
         // attendee of every card just to render a number.
-        $activeAgendas = Agenda::visibleTo($user)
+        $activeAgendas = Agenda::accessibleTo($user)
             ->with([
-                // creator.unit, not creator: the card prints the organising
-                // unit's code, so loading only `creator` left `unit` to be
-                // lazy-loaded per row.
                 'creator.unit',
+                'pimpinan.unit',
+                'notulis.unit',
                 'units',
                 'invitedUsers' => fn ($q) => $q->where('users.id', $user->id),
                 'attendances' => fn ($q) => $q->where('user_id', $user->id),

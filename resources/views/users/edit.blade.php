@@ -162,6 +162,9 @@
 
             <!-- Status Aktif -->
             <div class="pt-2">
+                @if($user->id !== Auth::id())
+                    <input type="hidden" name="is_active" value="0">
+                @endif
                 <label class="flex items-center gap-2 cursor-pointer select-none">
                     <input type="checkbox" name="is_active" value="1" {{ old('is_active', $user->is_active) ? 'checked' : '' }} class="w-4 h-4 accent-slate-950" {{ $user->id === Auth::id() ? 'disabled' : '' }}>
                     <span class="text-sm font-bold text-slate-900">Akun pengguna berstatus aktif</span>

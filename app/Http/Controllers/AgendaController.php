@@ -85,7 +85,9 @@ class AgendaController extends Controller
         if (method_exists(Agenda::class, 'preloadTotalInvited')) {
             Agenda::preloadTotalInvited($agendas->getCollection());
         }
-        $units = $currentUser->isAdministrator() ? Unit::active()->orderBy('nama_unit')->get() : collect();
+        $units = $currentUser->isAdministrator()
+            ? (method_exists(Unit::class, 'cachedActive') ? Unit::cachedActive() : Unit::active()->orderBy('nama_unit')->get())
+            : collect();
 
         // Stat counts (single aggregated query for high performance & durability)
         $rawCounts = Agenda::visibleTo($currentUser)
@@ -115,12 +117,12 @@ class AgendaController extends Controller
         $targetAgenda = $agendaId ? Agenda::find((int) $agendaId) : null;
 
         $canManageForAgenda = $targetAgenda !== null && Gate::allows('manageParticipants', $targetAgenda);
-        $isActivePimpinan = $user !== null && Agenda::query()
-            ->where('pimpinan_id', $user->id)
-            ->whereIn('status', ['scheduled', 'ongoing'])
-            ->exists();
 
-        if (! Gate::allows('create', Agenda::class) && ! $canManageForAgenda && ! $isActivePimpinan) {
+        if ($user?->isStaff()) {
+            if (! $canManageForAgenda) {
+                abort(403, 'Anda hanya dapat mencari kandidat peserta untuk agenda yang sedang Anda pimpin.');
+            }
+        } elseif (! Gate::allows('create', Agenda::class) && ! $canManageForAgenda) {
             Gate::authorize('create', Agenda::class);
         }
 
@@ -191,7 +193,9 @@ class AgendaController extends Controller
 
         $currentUser = Auth::user();
         $currentUser->load('unit');
-        $units = Unit::active()->orderBy('nama_unit')->get();
+        $units = method_exists(Unit::class, 'cachedActive')
+            ? Unit::cachedActive()
+            : Unit::active()->orderBy('nama_unit')->get();
 
         $priorityIds = collect([
             $currentUser->id,
@@ -216,12 +220,16 @@ class AgendaController extends Controller
         $suratEdaranType = $request->input('surat_edaran_type', 'upload');
         $suratEdaranFile = ($suratEdaranType === 'upload') ? $request->file('surat_edaran') : null;
 
-        $agenda = $agendaService->createAgenda(
-            creator: $user,
-            validated: $validated,
-            isAllUnits: $request->boolean('is_all_units', true),
-            suratEdaran: $suratEdaranFile,
-        );
+        try {
+            $agenda = $agendaService->createAgenda(
+                creator: $user,
+                validated: $validated,
+                isAllUnits: $request->boolean('is_all_units', true),
+                suratEdaran: $suratEdaranFile,
+            );
+        } catch (\DomainException $e) {
+            return back()->withInput()->with('error', $e->getMessage());
+        }
 
         if ($agenda->surat_edaran_type === 'digital' && $request->boolean('open_surat_edaran_after_save', true)) {
             return redirect()->route('admin.agendas.surat-edaran', $agenda)
@@ -253,6 +261,7 @@ class AgendaController extends Controller
             'invitedUsers.unit',
         ]);
         $agenda->loadCount('attendances');
+        Agenda::preloadTotalInvited(collect([$agenda]));
 
         $attendances = $agenda->attendances()
             ->with('user.unit')
@@ -285,8 +294,8 @@ class AgendaController extends Controller
             ->withQueryString();
 
         $currentUser = Auth::user();
-        $myAttendance = $agenda->attendances()->where('user_id', $currentUser->id)->first();
-        $myAttendance?->setRelation('agenda', $agenda);
+        $myAttendance = $attendances->getCollection()->firstWhere('user_id', $currentUser->id)
+            ?? $agenda->attendances()->where('user_id', $currentUser->id)->first();
         $myAttendance?->setRelation('agenda', $agenda);
 
         $canUpdateAgenda = Gate::allows('update', $agenda);
@@ -363,7 +372,9 @@ class AgendaController extends Controller
             $agenda->loadCount(['attendances', 'documentations']);
             $currentUser = Auth::user();
             $currentUser->load('unit');
-            $units = Unit::active()->orderBy('nama_unit')->get();
+            $units = method_exists(Unit::class, 'cachedActive')
+                ? Unit::cachedActive()
+                : Unit::active()->orderBy('nama_unit')->get();
 
             $priorityIds = collect([
                 $currentUser->id,

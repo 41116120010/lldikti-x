@@ -29,6 +29,11 @@ class AgendaService
         $effectiveIsAllUnits = ($targetType === 'all_units');
         $suratEdaranType = $validated['surat_edaran_type'] ?? 'upload';
         $storedUploadPath = null;
+        $shouldGenerateDigitalPdf = false;
+
+        if ($suratEdaran && $suratEdaranType === 'upload') {
+            $storedUploadPath = $suratEdaran->store('surat_edaran', 'public');
+        }
 
         try {
             /** @var Agenda $agenda */
@@ -36,8 +41,8 @@ class AgendaService
                 data: $validated,
                 ignoreAgendaId: null,
                 user: $creator,
-                callback: function () use ($creator, $validated, $targetType, $effectiveIsAllUnits, $suratEdaran, $suratEdaranType, &$storedUploadPath) {
-                    return DB::transaction(function () use ($creator, $validated, $targetType, $effectiveIsAllUnits, $suratEdaran, $suratEdaranType, &$storedUploadPath) {
+                callback: function () use ($creator, $validated, $targetType, $effectiveIsAllUnits, $suratEdaran, $suratEdaranType, $storedUploadPath, &$shouldGenerateDigitalPdf) {
+                    return DB::transaction(function () use ($creator, $validated, $targetType, $effectiveIsAllUnits, $suratEdaran, $suratEdaranType, $storedUploadPath, &$shouldGenerateDigitalPdf) {
                         $waktuMulai = $validated['waktu_mulai'];
                         $waktuSelesai = !empty($validated['waktu_selesai']) ? $validated['waktu_selesai'] : null;
 
@@ -59,10 +64,8 @@ class AgendaService
                             'status' => $validated['status'] ?? 'scheduled',
                         ];
 
-                        if ($suratEdaran && $suratEdaranType === 'upload') {
-                            $storedUploadPath = $suratEdaran->store('surat_edaran', 'public');
+                        if ($storedUploadPath !== null) {
                             $agendaData['surat_edaran_path'] = $storedUploadPath;
-                            $agendaData['surat_edaran_name'] = $suratEdaran->getClientOriginalName();
                         }
 
                         $agenda = Agenda::create($agendaData);
@@ -93,7 +96,13 @@ class AgendaService
                                 'units',
                                 'invitedUsers.unit',
                             ]);
-                            $this->suratEdaranService->saveDigitalSurat($agenda, $agenda->getDefaultSuratEdaranConfig());
+                            $this->suratEdaranService->saveDigitalSurat(
+                                $agenda,
+                                $agenda->getDefaultSuratEdaranConfig(),
+                                null,
+                                generatePdf: false
+                            );
+                            $shouldGenerateDigitalPdf = true;
                         }
 
                         return $agenda;
@@ -105,6 +114,15 @@ class AgendaService
                 Storage::disk('public')->delete($storedUploadPath);
             }
             throw $e;
+        }
+
+        // Render and cache the digital PDF outside DB::transaction() and room advisory lock
+        if ($shouldGenerateDigitalPdf) {
+            $this->suratEdaranService->generateAndStorePdf($agenda);
+        }
+
+        if ($agenda->status === 'completed') {
+            AttendanceMetricsService::forgetCache();
         }
 
         ActivityLogger::log(
@@ -158,7 +176,23 @@ class AgendaService
             }
         }
 
-        $oldData = $agenda->toArray();
+        $auditFields = [
+            'judul_rapat',
+            'jenis_rapat',
+            'tipe_rapat',
+            'lokasi_ruang',
+            'link_meeting',
+            'waktu_mulai',
+            'waktu_selesai',
+            'pimpinan_id',
+            'notulis_id',
+            'target_type',
+            'is_all_units',
+            'surat_edaran_type',
+            'status',
+        ];
+        $oldStatus = $agenda->status;
+        $oldData = $agenda->only($auditFields);
         $wasDigital = $agenda->is_surat_edaran_digital;
         $requestedType = $validated['surat_edaran_type'] ?? null;
         $targetSuratType = ($suratEdaran !== null && $requestedType !== 'digital')
@@ -185,6 +219,7 @@ class AgendaService
 
         $newCircularPath = null;
         $filesToDeleteAfterCommit = [];
+        $shouldGenerateDigitalPdf = false;
 
         if ($suratEdaran !== null && $targetSuratType === 'upload') {
             $newCircularPath = $suratEdaran->store('circulars', 'public');
@@ -202,6 +237,7 @@ class AgendaService
                 callback: function () use (
                     $validated,
                     $agenda,
+                    $auditFields,
                     $oldData,
                     $newCircularPath,
                     $suratEdaran,
@@ -215,11 +251,13 @@ class AgendaService
                     $oldPdfSnapshot,
                     $targetType,
                     $effectiveIsAllUnits,
-                    &$filesToDeleteAfterCommit
+                    &$filesToDeleteAfterCommit,
+                    &$shouldGenerateDigitalPdf
                 ) {
                     DB::transaction(function () use (
                         $validated,
                         $agenda,
+                        $auditFields,
                         $oldData,
                         $newCircularPath,
                         $suratEdaran,
@@ -233,8 +271,25 @@ class AgendaService
                         $oldPdfSnapshot,
                         $targetType,
                         $effectiveIsAllUnits,
-                        &$filesToDeleteAfterCommit
+                        &$filesToDeleteAfterCommit,
+                        &$shouldGenerateDigitalPdf
                     ) {
+                        /** @var Agenda $locked */
+                        $locked = Agenda::query()
+                            ->whereKey($agenda->getKey())
+                            ->lockForUpdate()
+                            ->firstOrFail();
+
+                        $targetStatus = $validated['status'] ?? $locked->status;
+                        if ($targetStatus !== $locked->status) {
+                            if (! $locked->canTransitionTo($targetStatus)) {
+                                throw new \DomainException("Perubahan status agenda dari '{$locked->status}' menjadi '{$targetStatus}' tidak diizinkan oleh sistem.");
+                            }
+                            if ($locked->status === 'ongoing' && $targetStatus === 'scheduled' && $locked->attendances()->exists()) {
+                                throw new \DomainException("Sesi rapat yang telah memiliki catatan presensi kehadiran pegawai tidak dapat dikembalikan ke status Terjadwal demi integritas Berita Acara.");
+                            }
+                        }
+
                         $waktuMulai = $validated['waktu_mulai'];
                         $waktuSelesai = !empty($validated['waktu_selesai']) ? $validated['waktu_selesai'] : null;
 
@@ -251,18 +306,17 @@ class AgendaService
                             'target_type' => $targetType,
                             'is_all_units' => $effectiveIsAllUnits,
                             'surat_edaran_type' => $targetSuratType,
-                            'status' => $validated['status'] ?? $agenda->status,
+                            'status' => $targetStatus,
                         ];
 
                         if ($targetSuratType === 'upload') {
                             if ($newCircularPath !== null) {
                                 $updateData['surat_edaran_path'] = $newCircularPath;
-                                $updateData['surat_edaran_name'] = $suratEdaran?->getClientOriginalName();
 
                                 if ($oldCircularPath && $oldCircularPath !== $newCircularPath) {
                                     $filesToDeleteAfterCommit[] = $oldCircularPath;
                                 }
-                                if ($wasDigital || ! empty($agenda->surat_edaran_config) || ! empty($agenda->surat_edaran_content)) {
+                                if ($wasDigital || ! empty($locked->surat_edaran_config) || ! empty($locked->surat_edaran_content)) {
                                     $updateData['surat_edaran_config'] = null;
                                     $updateData['surat_edaran_content'] = null;
                                     if ($oldCustomLogoPath) {
@@ -271,7 +325,6 @@ class AgendaService
                                 }
                             } elseif ($wasDigital) {
                                 $updateData['surat_edaran_path'] = null;
-                                $updateData['surat_edaran_name'] = null;
                                 $updateData['surat_edaran_config'] = null;
                                 $updateData['surat_edaran_content'] = null;
                                 if ($oldCircularPath) {
@@ -283,38 +336,37 @@ class AgendaService
                             }
                         } else {
                             // Switching upload -> digital: remove legacy uploaded circular path (keep digital PDF path slot)
-                            $digitalPdfPath = "surat_edaran/surat_digital_{$agenda->id}.pdf";
+                            $digitalPdfPath = "surat_edaran/surat_digital_{$locked->id}.pdf";
                             if (! $wasDigital && $oldCircularPath && $oldCircularPath !== $digitalPdfPath) {
                                 $filesToDeleteAfterCommit[] = $oldCircularPath;
                                 $updateData['surat_edaran_path'] = null;
-                                $updateData['surat_edaran_name'] = null;
                             }
                         }
 
-                        $agenda->update($updateData);
+                        $locked->update($updateData);
 
                         // Sync participants according to target_type
                         if ($targetType === 'all_units') {
                             $allUnitIds = Unit::active()->pluck('id')->toArray();
-                            $agenda->units()->sync($allUnitIds);
-                            $agenda->invitedUsers()->sync([]);
+                            $locked->units()->sync($allUnitIds);
+                            $locked->invitedUsers()->sync([]);
                             $newUnitIds = collect($allUnitIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
                             $newUserIds = [];
                         } elseif ($targetType === 'selected_users') {
                             $userIds = $validated['user_ids'] ?? [];
-                            $agenda->invitedUsers()->sync($userIds);
-                            $agenda->units()->sync([]);
+                            $locked->invitedUsers()->sync($userIds);
+                            $locked->units()->sync([]);
                             $newUnitIds = [];
                             $newUserIds = collect($userIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
                         } else {
                             $unitIds = $validated['unit_ids'] ?? ($validated['units'] ?? []);
-                            $agenda->units()->sync($unitIds);
+                            $locked->units()->sync($unitIds);
                             $newUnitIds = collect($unitIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
                             if ($wasSelectedUsers) {
-                                $agenda->invitedUsers()->sync([]);
+                                $locked->invitedUsers()->sync([]);
                                 $newUserIds = [];
                             } else {
-                                $newUserIds = $agenda->invitedUsers()
+                                $newUserIds = $locked->invitedUsers()
                                     ->pluck('users.id')
                                     ->map(fn ($id) => (int) $id)
                                     ->sort()
@@ -324,30 +376,30 @@ class AgendaService
                         }
 
                         if ($targetSuratType === 'digital') {
-                            $agenda->refresh();
+                            $locked->refresh();
                             $newPdfSnapshot = [
-                                'judul_rapat' => $agenda->judul_rapat,
-                                'waktu_mulai' => $agenda->waktu_mulai?->format('Y-m-d H:i:s'),
-                                'waktu_selesai' => $agenda->waktu_selesai?->format('Y-m-d H:i:s'),
-                                'lokasi_ruang' => $agenda->lokasi_ruang,
-                                'link_meeting' => $agenda->link_meeting,
-                                'tipe_rapat' => $agenda->tipe_rapat,
-                                'target_type' => $agenda->target_type,
-                                'is_all_units' => (bool) $agenda->is_all_units,
-                                'pimpinan_id' => $agenda->pimpinan_id ? (int) $agenda->pimpinan_id : null,
-                                'notulis_id' => $agenda->notulis_id ? (int) $agenda->notulis_id : null,
-                                'surat_edaran_type' => $agenda->surat_edaran_type ?? 'upload',
+                                'judul_rapat' => $locked->judul_rapat,
+                                'waktu_mulai' => $locked->waktu_mulai?->format('Y-m-d H:i:s'),
+                                'waktu_selesai' => $locked->waktu_selesai?->format('Y-m-d H:i:s'),
+                                'lokasi_ruang' => $locked->lokasi_ruang,
+                                'link_meeting' => $locked->link_meeting,
+                                'tipe_rapat' => $locked->tipe_rapat,
+                                'target_type' => $locked->target_type,
+                                'is_all_units' => (bool) $locked->is_all_units,
+                                'pimpinan_id' => $locked->pimpinan_id ? (int) $locked->pimpinan_id : null,
+                                'notulis_id' => $locked->notulis_id ? (int) $locked->notulis_id : null,
+                                'surat_edaran_type' => $locked->surat_edaran_type ?? 'upload',
                             ];
 
                             $relevantChanged = ($oldPdfSnapshot !== $newPdfSnapshot)
                                 || ($oldUnitIds !== $newUnitIds)
                                 || ($oldUserIds !== $newUserIds);
 
-                            $hasCachedPdf = $agenda->surat_edaran_path
-                                && Storage::disk('public')->exists($agenda->surat_edaran_path);
+                            $hasCachedPdf = $locked->surat_edaran_path
+                                && Storage::disk('public')->exists($locked->surat_edaran_path);
 
-                            if ($relevantChanged || empty($agenda->surat_edaran_config) || ! $hasCachedPdf) {
-                                $agenda->load([
+                            if ($relevantChanged || empty($locked->surat_edaran_config) || ! $hasCachedPdf) {
+                                $locked->load([
                                     'creator.unit',
                                     'pimpinan.unit',
                                     'notulis.unit',
@@ -355,20 +407,29 @@ class AgendaService
                                     'invitedUsers.unit',
                                 ]);
 
-                                if (empty($agenda->surat_edaran_config)) {
-                                    $this->suratEdaranService->saveDigitalSurat($agenda, $agenda->getDefaultSuratEdaranConfig());
-                                } else {
-                                    $this->suratEdaranService->generateAndStorePdf($agenda);
+                                if (empty($locked->surat_edaran_config)) {
+                                    $this->suratEdaranService->saveDigitalSurat(
+                                        $locked,
+                                        $locked->getDefaultSuratEdaranConfig(),
+                                        null,
+                                        generatePdf: false
+                                    );
                                 }
+
+                                $shouldGenerateDigitalPdf = true;
                             }
                         }
 
+                        $agenda->setRawAttributes($locked->getAttributes(), true);
+
+                        // Store only compact metadata changes in activity_logs (avoid duplicating LONGTEXT HTML)
+                        $newData = $locked->only($auditFields);
                         ActivityLogger::log(
                             type: 'UPDATE_AGENDA',
-                            description: "Agenda rapat '{$agenda->judul_rapat}' diperbarui.",
+                            description: "Agenda rapat '{$locked->judul_rapat}' diperbarui.",
                             targetModel: Agenda::class,
-                            targetId: $agenda->id,
-                            properties: ['old' => $oldData, 'new' => $agenda->toArray()]
+                            targetId: $locked->id,
+                            properties: ['old' => $oldData, 'new' => $newData]
                         );
                     });
                 }
@@ -385,7 +446,26 @@ class AgendaService
             Storage::disk('public')->delete($filesToDeleteAfterCommit);
         }
 
-        return $agenda->fresh();
+        $freshAgenda = $agenda->fresh();
+
+        // Render and cache the digital PDF outside DB::transaction() and room advisory lock
+        if ($shouldGenerateDigitalPdf && $freshAgenda) {
+            $freshAgenda->load([
+                'creator.unit',
+                'pimpinan.unit',
+                'notulis.unit',
+                'units',
+                'invitedUsers.unit',
+            ]);
+            $this->suratEdaranService->generateAndStorePdf($freshAgenda);
+            $freshAgenda = $freshAgenda->fresh();
+        }
+
+        if ($oldStatus === 'completed' || ($freshAgenda && $freshAgenda->status === 'completed')) {
+            AttendanceMetricsService::forgetCache();
+        }
+
+        return $freshAgenda;
     }
 
     /**
@@ -415,7 +495,7 @@ class AgendaService
     }
 
     /**
-     * Delete an agenda safely.
+     * Delete an agenda safely under row lock to prevent concurrent check-in data loss.
      *
      * @throws \DomainException If agenda has attendances.
      */
@@ -423,27 +503,37 @@ class AgendaService
     {
         $judul = $agenda->judul_rapat;
         $id = $agenda->id;
-
-        if ($agenda->attendances()->exists()) {
-            throw new \DomainException("Agenda rapat '{$judul}' telah memiliki catatan presensi kehadiran pegawai. Agenda tidak dapat dihapus demi integritas arsip kegiatan. Ubah status agenda menjadi 'Dibatalkan' jika agenda batal terlaksana.");
-        }
-
-        $documentations = $agenda->documentations()->pluck('file_path')->all();
-        $attendances = $agenda->attendances()->get(['selfie_path', 'signature_path']);
-
-        $filesToDelete = array_values(array_filter(array_merge(
-            [$agenda->surat_edaran_path],
-            [$agenda->report_config['custom_logo_path'] ?? null],
-            $documentations,
-            $attendances->pluck('selfie_path')->all(),
-            $attendances->pluck('signature_path')->all(),
-        )));
-
         $agendaId = (int) $agenda->getKey();
+        $wasCompleted = $agenda->status === 'completed';
+        $filesToDelete = [];
 
-        DB::transaction(function () use ($agenda) {
-            $agenda->delete();
+        DB::transaction(function () use ($agenda, $judul, &$filesToDelete, &$wasCompleted) {
+            /** @var Agenda $locked */
+            $locked = Agenda::query()
+                ->whereKey($agenda->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($locked->attendances()->exists()) {
+                throw new \DomainException("Agenda rapat '{$judul}' telah memiliki catatan presensi kehadiran pegawai. Agenda tidak dapat dihapus demi integritas arsip kegiatan. Ubah status agenda menjadi 'Dibatalkan' jika agenda batal terlaksana.");
+            }
+
+            $wasCompleted = $locked->status === 'completed';
+            $documentations = $locked->documentations()->pluck('file_path')->all();
+
+            $filesToDelete = array_values(array_filter(array_merge(
+                [$locked->surat_edaran_path],
+                [$locked->report_config['custom_logo_path'] ?? null],
+                [$locked->surat_edaran_config['custom_logo_path'] ?? null],
+                $documentations,
+            )));
+
+            $locked->delete();
         });
+
+        if ($wasCompleted) {
+            AttendanceMetricsService::forgetCache();
+        }
 
         if ($filesToDelete !== []) {
             Storage::disk('public')->delete($filesToDelete);
@@ -548,7 +638,9 @@ class AgendaService
      */
     private function applyStatusUpdate(Agenda $agenda, string $newStatus, string $statusText, ?string $expectedFromStatus = null): string
     {
-        return DB::transaction(function () use ($agenda, $newStatus, $statusText, $expectedFromStatus) {
+        $touchedCompleted = false;
+
+        $result = DB::transaction(function () use ($agenda, $newStatus, $statusText, $expectedFromStatus, &$touchedCompleted) {
             /** @var Agenda $locked */
             $locked = Agenda::query()
                 ->whereKey($agenda->getKey())
@@ -569,6 +661,13 @@ class AgendaService
                 throw new \DomainException("Perubahan status agenda dari '{$locked->status}' menjadi '{$newStatus}' tidak diizinkan oleh sistem.");
             }
 
+            // Re-verify inside lockForUpdate() to close concurrent check-in race before reverting ongoing -> scheduled
+            if ($locked->status === 'ongoing' && $newStatus === 'scheduled' && $locked->attendances()->exists()) {
+                throw new \DomainException("Sesi rapat yang telah memiliki catatan presensi kehadiran pegawai tidak dapat dikembalikan ke status Terjadwal demi integritas Berita Acara.");
+            }
+
+            $touchedCompleted = ($locked->status === 'completed' || $newStatus === 'completed');
+
             $locked->status = $newStatus;
             $locked->save();
             $agenda->setRawAttributes($locked->getAttributes(), true);
@@ -583,6 +682,12 @@ class AgendaService
 
             return $statusText;
         });
+
+        if ($touchedCompleted) {
+            AttendanceMetricsService::forgetCache();
+        }
+
+        return $result;
     }
 
     /**
@@ -696,65 +801,76 @@ class AgendaService
      */
     public function updateNotulen(Agenda $agenda, array $data, ?Request $request = null): void
     {
-        DB::transaction(function () use ($agenda, $data, $request) {
-            $updatePayload = [];
-            if (array_key_exists('notulensi', $data)) {
-                $updatePayload['notulensi'] = $data['notulensi'];
-            }
-            if (array_key_exists('kesimpulan', $data)) {
-                $updatePayload['kesimpulan'] = $data['kesimpulan'];
-            }
-            if (!empty($updatePayload)) {
-                $agenda->update($updatePayload);
-            }
+        $uploadedPhotoPaths = [];
 
-            if ($request && ($request->boolean('has_document_config') || $request->filled('document_title') || $request->hasFile('custom_logo') || $request->boolean('reset_custom_logo'))) {
-                $this->reportConfigService->syncFromRequest($request, $agenda, persist: true);
-            }
-
-            if (!empty($data['existing_captions']) && is_array($data['existing_captions'])) {
-                foreach ($data['existing_captions'] as $docId => $captionText) {
-                    $normalizedCaption = is_string($captionText) ? trim($captionText) : null;
-                    $agenda->documentations()
-                        ->whereKey((int) $docId)
-                        ->update([
-                            'caption' => $normalizedCaption !== '' ? $normalizedCaption : null,
-                        ]);
+        try {
+            DB::transaction(function () use ($agenda, $data, $request, &$uploadedPhotoPaths) {
+                $updatePayload = [];
+                if (array_key_exists('notulensi', $data)) {
+                    $updatePayload['notulensi'] = $data['notulensi'];
                 }
-            }
+                if (array_key_exists('kesimpulan', $data)) {
+                    $updatePayload['kesimpulan'] = $data['kesimpulan'];
+                }
+                if (!empty($updatePayload)) {
+                    $agenda->update($updatePayload);
+                }
 
-            if (!empty($data['photos']) && is_array($data['photos'])) {
-                $captions = $data['captions'] ?? [];
-                $baseSortOrder = (int) $agenda->documentations()->max('sort_order');
+                if ($request && ($request->boolean('has_document_config') || $request->filled('document_title') || $request->hasFile('custom_logo') || $request->boolean('reset_custom_logo'))) {
+                    $this->reportConfigService->syncFromRequest($request, $agenda, persist: true);
+                }
 
-                foreach ($data['photos'] as $index => $photo) {
-                    if ($photo instanceof UploadedFile) {
-                        $path = $photo->store('documentations/' . $agenda->id, 'public');
-                        $captionVal = isset($captions[$index]) && is_string($captions[$index])
-                            ? trim($captions[$index])
-                            : null;
-
-                        AgendaDocumentation::create([
-                            'agenda_id' => $agenda->id,
-                            'file_path' => $path,
-                            'caption' => $captionVal !== '' ? $captionVal : null,
-                            'sort_order' => $baseSortOrder + $index + 1,
-                        ]);
+                if (!empty($data['existing_captions']) && is_array($data['existing_captions'])) {
+                    foreach ($data['existing_captions'] as $docId => $captionText) {
+                        $normalizedCaption = is_string($captionText) ? trim($captionText) : null;
+                        $agenda->documentations()
+                            ->whereKey((int) $docId)
+                            ->update([
+                                'caption' => $normalizedCaption !== '' ? $normalizedCaption : null,
+                            ]);
                     }
                 }
+
+                if (!empty($data['photos']) && is_array($data['photos'])) {
+                    $captions = $data['captions'] ?? [];
+                    $baseSortOrder = (int) $agenda->documentations()->max('sort_order');
+
+                    foreach ($data['photos'] as $index => $photo) {
+                        if ($photo instanceof UploadedFile) {
+                            $path = $photo->store('documentations/' . $agenda->id, 'public');
+                            $uploadedPhotoPaths[] = $path;
+                            $captionVal = isset($captions[$index]) && is_string($captions[$index])
+                                ? trim($captions[$index])
+                                : null;
+
+                            AgendaDocumentation::create([
+                                'agenda_id' => $agenda->id,
+                                'file_path' => $path,
+                                'caption' => $captionVal !== '' ? $captionVal : null,
+                                'sort_order' => $baseSortOrder + $index + 1,
+                            ]);
+                        }
+                    }
+                }
+
+                ActivityLogger::log(
+                    type: 'UPDATE_AGENDA_MINUTES',
+                    description: "Notulensi, kesimpulan, dan konfigurasi dokumen rapat '{$agenda->judul_rapat}' diperbarui.",
+                    targetModel: Agenda::class,
+                    targetId: $agenda->id
+                );
+            });
+        } catch (\Throwable $e) {
+            if ($uploadedPhotoPaths !== []) {
+                Storage::disk('public')->delete($uploadedPhotoPaths);
             }
 
-            ActivityLogger::log(
-                type: 'UPDATE_AGENDA_MINUTES',
-                description: "Notulensi, kesimpulan, dan konfigurasi dokumen rapat '{$agenda->judul_rapat}' diperbarui.",
-                targetModel: Agenda::class,
-                targetId: $agenda->id
-            );
-        });
+            throw $e;
+        }
     }
 
     /**
-     * Delete a single documentation image.
+     * Delete a single documentation image (removes physical file only after DB commit).
      */
     public function deleteDocumentation(Agenda $agenda, AgendaDocumentation $documentation): void
     {
@@ -762,19 +878,22 @@ class AgendaService
             throw new \InvalidArgumentException('Foto dokumentasi tidak terkait dengan agenda rapat ini.');
         }
 
-        DB::transaction(function () use ($agenda, $documentation) {
-            if (Storage::disk('public')->exists($documentation->file_path)) {
-                Storage::disk('public')->delete($documentation->file_path);
-            }
+        $filePathToDelete = $documentation->file_path;
 
+        DB::transaction(function () use ($agenda, $documentation) {
+            $docId = $documentation->id;
             $documentation->delete();
 
             ActivityLogger::log(
                 type: 'DELETE_AGENDA_DOCUMENTATION',
                 description: "Foto dokumentasi pada agenda rapat '{$agenda->judul_rapat}' dihapus.",
                 targetModel: AgendaDocumentation::class,
-                targetId: $documentation->id
+                targetId: $docId
             );
         });
+
+        if ($filePathToDelete && Storage::disk('public')->exists($filePathToDelete)) {
+            Storage::disk('public')->delete($filePathToDelete);
+        }
     }
 }

@@ -14,7 +14,7 @@ class UnitService
     {
         $validated['is_active'] = $isActive;
 
-        return DB::transaction(function () use ($validated) {
+        $unit = DB::transaction(function () use ($validated) {
             $unit = Unit::create($validated);
 
             ActivityLogger::log(
@@ -27,6 +27,10 @@ class UnitService
 
             return $unit;
         });
+
+        Unit::forgetActiveCache();
+
+        return $unit;
     }
 
     /**
@@ -52,6 +56,8 @@ class UnitService
             );
         });
 
+        Unit::forgetActiveCache();
+
         return $unit;
     }
 
@@ -62,11 +68,12 @@ class UnitService
      */
     public function deleteUnit(Unit $unit): void
     {
-        if ($unit->users()->count() > 0) {
-            throw new \DomainException("Tidak dapat menghapus unit kerja '{$unit->nama_unit}' karena masih memiliki {$unit->users()->count()} pegawai terdaftar.");
+        $userCount = $unit->users()->count();
+        if ($userCount > 0) {
+            throw new \DomainException("Tidak dapat menghapus unit kerja '{$unit->nama_unit}' karena masih memiliki {$userCount} pegawai terdaftar.");
         }
 
-        if ($unit->agendas()->count() > 0) {
+        if ($unit->agendas()->exists()) {
             throw new \DomainException("Tidak dapat menghapus unit kerja '{$unit->nama_unit}' karena masih terhubung dengan riwayat agenda rapat kedinasan. Anda dapat menonaktifkan status unit ini.");
         }
 
@@ -83,6 +90,8 @@ class UnitService
                 targetId: $unitId
             );
         });
+
+        Unit::forgetActiveCache();
     }
 
     /**
@@ -90,7 +99,7 @@ class UnitService
      */
     public function toggleStatus(Unit $unit): string
     {
-        return DB::transaction(function () use ($unit) {
+        $label = DB::transaction(function () use ($unit) {
             /** @var Unit $lockedUnit */
             $lockedUnit = Unit::whereKey($unit->getKey())->lockForUpdate()->firstOrFail();
 
@@ -109,5 +118,9 @@ class UnitService
 
             return $label;
         });
+
+        Unit::forgetActiveCache();
+
+        return $label;
     }
 }

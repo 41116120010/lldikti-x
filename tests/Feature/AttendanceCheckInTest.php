@@ -242,13 +242,16 @@ class AttendanceCheckInTest extends TestCase
 
     public function test_responses_contain_enterprise_security_headers(): void
     {
-        $response = $this->get('/login');
+        $httpResponse = $this->get('/login');
 
-        $response->assertHeader('X-Frame-Options', 'SAMEORIGIN');
-        $response->assertHeader('X-Content-Type-Options', 'nosniff');
-        $response->assertHeader('X-XSS-Protection', '1; mode=block');
-        $response->assertHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-        $this->assertStringContainsString("default-src 'self'", $response->headers->get('Content-Security-Policy'));
+        $httpResponse->assertHeader('X-Frame-Options', 'SAMEORIGIN');
+        $httpResponse->assertHeader('X-Content-Type-Options', 'nosniff');
+        $httpResponse->assertHeader('X-XSS-Protection', '1; mode=block');
+        $httpResponse->assertHeaderMissing('Strict-Transport-Security');
+        $this->assertStringContainsString("default-src 'self'", $httpResponse->headers->get('Content-Security-Policy'));
+
+        $httpsResponse = $this->get('https://localhost/login');
+        $httpsResponse->assertHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
 
     public function test_user_can_view_attendance_history_with_search_filter(): void

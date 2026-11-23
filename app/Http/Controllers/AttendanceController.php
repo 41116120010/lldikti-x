@@ -40,10 +40,12 @@ class AttendanceController extends Controller
         // The card needs the headcount and this user's own record for the "Bukti"
         // link, so the relation is constrained to the current user and holds at
         // most one row per agenda instead of every attendee.
-        $ongoingAgendas = Agenda::visibleTo($user)
+        $ongoingAgendas = Agenda::accessibleTo($user)
             ->where('status', 'ongoing')
             ->with([
-                'creator',
+                'creator.unit',
+                'pimpinan.unit',
+                'notulis.unit',
                 'units',
                 'invitedUsers' => fn ($q) => $q->where('users.id', $user->id),
                 'attendances' => fn ($q) => $q->where('user_id', $user->id),
@@ -54,9 +56,9 @@ class AttendanceController extends Controller
             ->withQueryString();
 
         // Upcoming scheduled meetings that have not passed yet
-        $scheduledAgendas = Agenda::visibleTo($user)
+        $scheduledAgendas = Agenda::accessibleTo($user)
             ->upcoming()
-            ->with(['creator', 'units'])
+            ->with(['creator.unit', 'pimpinan.unit', 'notulis.unit', 'units'])
             ->orderBy('waktu_mulai', 'asc')
             ->paginate(4, ['*'], 'page_scheduled')
             ->withQueryString();
@@ -181,6 +183,7 @@ class AttendanceController extends Controller
     public function history(Request $request): View
     {
         $user = Auth::user();
+        $user->loadMissing('unit');
         $query = Attendance::where('user_id', $user->id)
             ->with('agenda.creator')
             ->orderBy('signed_at', 'desc');

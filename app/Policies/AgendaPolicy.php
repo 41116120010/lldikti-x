@@ -39,13 +39,13 @@ class AgendaPolicy
                 return false;
             }
 
-            if ($agenda->creatorUnitId() === $user->unit_id || $agenda->is_all_units) {
+            if (($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id || $agenda->is_all_units) {
                 return true;
             }
 
             return $agenda->relationLoaded('units')
-                ? $agenda->units->contains('id', $user->unit_id)
-                : $agenda->units()->where('units.id', $user->unit_id)->exists();
+                ? $agenda->units->contains('id', (int) $user->unit_id)
+                : $agenda->units()->where('units.id', (int) $user->unit_id)->exists();
         }
 
         // Staff is strictly forbidden from accessing admin agenda management view unless designated
@@ -75,7 +75,7 @@ class AgendaPolicy
             (int) $agenda->created_by === (int) $user->id
             || ($agenda->pimpinan_id !== null && (int) $agenda->pimpinan_id === (int) $user->id)
             || ($agenda->notulis_id !== null && (int) $agenda->notulis_id === (int) $user->id)
-            || ($user->isAdmin() && $user->unit_id !== null && $agenda->creatorUnitId() === $user->unit_id)
+            || ($user->isAdmin() && $user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id)
         ) {
             return Response::allow();
         }
@@ -118,7 +118,7 @@ class AgendaPolicy
 
         if ($user->isAdmin()) {
             // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama
-            if ((int) $agenda->created_by === (int) $user->id || ($user->unit_id !== null && $agenda->creatorUnitId() === $user->unit_id)) {
+            if ((int) $agenda->created_by === (int) $user->id || ($user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id)) {
                 return true;
             }
 
@@ -152,13 +152,19 @@ class AgendaPolicy
 
             if ($user->unit_id !== null) {
                 // Unit penyelenggara sama dengan unit kerja admin
-                if ($agenda->creatorUnitId() === $user->unit_id) {
+                if (($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id) {
                     return true;
                 }
 
                 // Agenda rapat khusus non-universal yang ditujukan untuk unit kerja admin
-                if (! $agenda->is_all_units && $agenda->units()->where('units.id', $user->unit_id)->exists()) {
-                    return true;
+                if (! $agenda->is_all_units) {
+                    $hasUnit = $agenda->relationLoaded('units')
+                        ? $agenda->units->contains('id', (int) $user->unit_id)
+                        : $agenda->units()->where('units.id', (int) $user->unit_id)->exists();
+
+                    if ($hasUnit) {
+                        return true;
+                    }
                 }
             }
         }
@@ -177,7 +183,7 @@ class AgendaPolicy
 
         if ($user->isAdmin()) {
             // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama
-            if ((int) $agenda->created_by === (int) $user->id || ($user->unit_id !== null && $agenda->creatorUnitId() === $user->unit_id)) {
+            if ((int) $agenda->created_by === (int) $user->id || ($user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id)) {
                 return true;
             }
 
@@ -209,7 +215,7 @@ class AgendaPolicy
             return true;
         }
 
-        if ($user->isAdmin() && $user->unit_id !== null && $agenda->creatorUnitId() === $user->unit_id) {
+        if ($user->isAdmin() && $user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id) {
             return true;
         }
 
@@ -241,7 +247,7 @@ class AgendaPolicy
             return true;
         }
 
-        if ($user->isAdmin() && $user->unit_id !== null && $agenda->creatorUnitId() === $user->unit_id) {
+        if ($user->isAdmin() && $user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id) {
             return true;
         }
 
@@ -274,7 +280,7 @@ class AgendaPolicy
                 return true;
             }
 
-            if ($user->unit_id !== null && $agenda->creatorUnitId() === $user->unit_id) {
+            if ($user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id) {
                 return true;
             }
         }

@@ -89,7 +89,7 @@ class ActivityLogApiTest extends TestCase
 
         ActivityLog::create([
             'user_id' => $admin->id,
-            'activity_type' => 'AUTH_LOGIN_TEST',
+            'activity_type' => 'AUTH_LOGIN',
             'description' => 'Login simulasi untuk pengujian.',
             'ip_address' => '127.0.0.1',
             'user_agent' => 'PHPUnit Test',
@@ -141,28 +141,28 @@ class ActivityLogApiTest extends TestCase
 
         ActivityLog::create([
             'user_id' => $admin->id,
-            'activity_type' => 'AUTH_LOGIN_TEST',
+            'activity_type' => 'AUTH_LOGIN',
             'description' => 'Aktivitas kategori login.',
             'created_at' => now(),
         ]);
 
         ActivityLog::create([
             'user_id' => $admin->id,
-            'activity_type' => 'RECORD_ATTENDANCE_TEST',
+            'activity_type' => 'RECORD_ATTENDANCE',
             'description' => 'Aktivitas kategori presensi.',
             'created_at' => now(),
         ]);
 
         ActivityLog::create([
             'user_id' => $admin->id,
-            'activity_type' => 'CREATE_AGENDA_TEST',
+            'activity_type' => 'CREATE_AGENDA',
             'description' => 'Aktivitas kategori agenda.',
             'created_at' => now(),
         ]);
 
         ActivityLog::create([
             'user_id' => $admin->id,
-            'activity_type' => 'UPDATE_USER_TEST',
+            'activity_type' => 'UPDATE_USER',
             'description' => 'Aktivitas kategori user.',
             'created_at' => now(),
         ]);

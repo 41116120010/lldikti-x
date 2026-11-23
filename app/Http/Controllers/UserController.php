@@ -144,7 +144,9 @@ class UserController extends Controller
 
         $currentUser = Auth::user();
         $validated = $request->validated();
-        $isActive = $request->boolean('is_active', true);
+        $isActive = ($request->has('is_active') || $request->has('status'))
+            ? $request->boolean('is_active')
+            : null;
 
         $userService->updateUser($user, $currentUser, $validated, $isActive);
 

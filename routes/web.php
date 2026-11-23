@@ -33,13 +33,13 @@ Route::middleware('guest')->group(function () {
     // The inner limiter keys on login-value + IP, so an attacker rotating NIPs could
     // otherwise get unlimited attempts per identifier from a single address.
     Route::post('/login', [AuthenticatedSessionController::class, 'store'])
-        ->middleware('throttle:10,1')
+        ->middleware('throttle:45,1')
         ->name('login.attempt');
 
     // Self-service Password Reset Routes (Brevo Transactional SMTP)
     Route::get('/forgot-password', [PasswordResetLinkController::class, 'create'])->name('password.request');
     Route::post('/forgot-password', [PasswordResetLinkController::class, 'store'])
-        ->middleware('throttle:5,1')
+        ->middleware('throttle:30,1')
         ->name('password.email');
     Route::get('/reset-password/{token}', [NewPasswordController::class, 'create'])->name('password.reset');
     Route::post('/reset-password', [NewPasswordController::class, 'store'])
@@ -61,8 +61,8 @@ Route::middleware(['auth', EnsureAccountIsActive::class])->group(function () {
     Route::get('/presensi', [AttendanceController::class, 'portal'])->name('attendances.portal');
     Route::get('/presensi/riwayat', [AttendanceController::class, 'history'])->name('attendances.history');
     Route::get('/agendas/{agenda}', [AgendaController::class, 'staffShow'])->name('agendas.show');
-    Route::get('/agendas/{agenda}/surat-edaran/pdf', [AgendaController::class, 'exportSuratEdaranPdf'])->name('agendas.surat-edaran.pdf');
-    Route::get('/agendas/{agenda}/surat-edaran/word', [AgendaController::class, 'exportSuratEdaranWord'])->name('agendas.surat-edaran.word');
+    Route::get('/agendas/{agenda}/surat-edaran/pdf', [AgendaController::class, 'exportSuratEdaranPdf'])->middleware('throttle:export')->name('agendas.surat-edaran.pdf');
+    Route::get('/agendas/{agenda}/surat-edaran/word', [AgendaController::class, 'exportSuratEdaranWord'])->middleware('throttle:export')->name('agendas.surat-edaran.word');
     Route::get('/agendas/{agenda}/presensi', [AttendanceController::class, 'create'])->name('attendances.create');
     Route::post('/agendas/{agenda}/presensi', [AttendanceController::class, 'store'])->middleware('throttle:30,1')->name('attendances.store');
     Route::get('/agendas/{agenda}/presensi/{attendance}/sukses', [AttendanceController::class, 'success'])->name('attendances.success');
@@ -87,14 +87,14 @@ Route::middleware(['auth', EnsureAccountIsActive::class])->group(function () {
         Route::delete('/{agenda}/documentations/{documentation}', [AgendaController::class, 'deleteDocumentation'])->name('delete-documentation');
         Route::get('/{agenda}/surat-edaran', [AgendaController::class, 'suratEdaran'])->name('surat-edaran');
         Route::put('/{agenda}/surat-edaran', [AgendaController::class, 'updateSuratEdaran'])->name('update-surat-edaran');
-        Route::get('/{agenda}/surat-edaran/export/pdf', [AgendaController::class, 'exportSuratEdaranPdf'])->name('export-surat-edaran-pdf');
-        Route::get('/{agenda}/surat-edaran/export/word', [AgendaController::class, 'exportSuratEdaranWord'])->name('export-surat-edaran-word');
+        Route::get('/{agenda}/surat-edaran/export/pdf', [AgendaController::class, 'exportSuratEdaranPdf'])->middleware('throttle:export')->name('export-surat-edaran-pdf');
+        Route::get('/{agenda}/surat-edaran/export/word', [AgendaController::class, 'exportSuratEdaranWord'])->middleware('throttle:export')->name('export-surat-edaran-word');
     });
 
     // Reports, Recap & Official Exports (PDF/Word/CSV)
     Route::prefix('admin/reports')->name('admin.reports.')->group(function () {
         Route::get('/', [ReportController::class, 'index'])->name('index');
-        Route::get('/summary/csv', [ReportController::class, 'exportSummaryCsv'])->name('summary.csv');
+        Route::get('/summary/csv', [ReportController::class, 'exportSummaryCsv'])->middleware('throttle:export')->name('summary.csv');
         Route::get('/{agenda}', [ReportController::class, 'show'])->name('show');
         // Export spawns a real LibreOffice process server-side. Throttling keeps a
         // single admin (or a stuck browser loop) from exhausting PHP-FPM workers.

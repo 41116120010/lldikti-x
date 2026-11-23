@@ -139,8 +139,15 @@ CACHE_PROBE=$(php -r "
             exit(0);
         }
         try {
-            Illuminate\Support\Facades\Redis::connection()->ping();
-            echo 'OK_REDIS';
+            \$connections = array_unique(array_filter([
+                'default',
+                \$store === 'redis' ? config('cache.stores.redis.connection', 'cache') : null,
+                config('session.driver') === 'redis' ? config('cache.stores.' . (config('session.store') ?: 'redis') . '.connection', 'session') : null,
+            ]));
+            foreach (\$connections as \$conn) {
+                Illuminate\Support\Facades\Redis::connection(\$conn)->ping();
+            }
+            echo 'OK_REDIS (' . implode(',', \$connections) . ')';
         } catch (\Throwable \$e) {
             echo 'WARN_REDIS: Tidak dapat terhubung ke Redis server (' . \$e->getMessage() . ')';
         }
@@ -245,6 +252,7 @@ fi
 # 6. Migrasi Skema Basis Data Aman
 # ------------------------------------------------------------------------------
 echo -e "${CLR_INFO}[6/9] Menjalankan migrasi basis data...${CLR_RESET}"
+php artisan config:clear --no-interaction >/dev/null 2>&1 || true
 php artisan migrate --force --no-interaction
 echo -e "      ${CLR_SUCCESS}✓ Skema basis data telah mutakhir.${CLR_RESET}"
 

@@ -29,6 +29,11 @@ Schedule::command(SyncAgendaStatus::class)
     ->withoutOverlapping(10)
     ->description('Otomatisasi penutupan sesi presensi rapat kedinasan yang telah melewati batas waktu pelaksanaan');
 
+Schedule::command('sanctum:prune-expired', ['--hours=24'])
+    ->daily()
+    ->withoutOverlapping(30)
+    ->description('Membersihkan personal access token Sanctum yang telah kedaluwarsa lebih dari 24 jam');
+
 Artisan::command('mail:test {email : Alamat email tujuan pengujian Brevo}', function (string $email) {
     $this->info('=== Diagnostik Pengiriman Email SIPERAPAT (Brevo) ===');
     $this->line('Config Cached   : ' . (app()->configurationIsCached() ? 'YA (bootstrap/cache/config.php aktif)' : 'TIDAK (membaca langsung .env)'));

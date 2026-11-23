@@ -60,11 +60,18 @@ class ProfileController extends Controller
 
         $newToken = DB::transaction(function () use ($user, $request, $deviceName) {
             $user->password = Hash::make($request->input('password'));
+            $user->session_version = ((int) $user->session_version) + 1;
             $user->save();
 
             // Revoke all existing tokens as required by AGENTS.md Rule 3.6
             if (method_exists($user, 'tokens')) {
                 $user->tokens()->delete();
+            }
+
+            if (config('session.driver') === 'database') {
+                DB::table((string) config('session.table', 'sessions'))
+                    ->where('user_id', $user->id)
+                    ->delete();
             }
 
             // Issue a fresh rotated token for the active session/device
@@ -146,16 +153,37 @@ class ProfileController extends Controller
             });
         }
 
+        $loginTypes = ActivityLog::CATEGORY_TYPES[ActivityLog::CATEGORY_LOGIN];
+        $agendaTypes = ActivityLog::CATEGORY_TYPES[ActivityLog::CATEGORY_AGENDA];
+        $presensiTypes = ActivityLog::CATEGORY_TYPES[ActivityLog::CATEGORY_PRESENSI];
+        $userTypes = ActivityLog::CATEGORY_TYPES[ActivityLog::CATEGORY_USER];
+        $loginPh = implode(', ', array_fill(0, count($loginTypes), '?'));
+        $agendaPh = implode(', ', array_fill(0, count($agendaTypes), '?'));
+        $presensiPh = implode(', ', array_fill(0, count($presensiTypes), '?'));
+        $userPh = implode(', ', array_fill(0, count($userTypes), '?'));
+        $todayStart = now('Asia/Jakarta')->startOfDay()->toDateTimeString();
+
+        $agg = (clone $baseMetricsQuery)
+            ->selectRaw(
+                "COALESCE(SUM(CASE WHEN activity_type IN ('AUTH_LOGIN', 'AUTH_API_LOGIN') THEN 1 ELSE 0 END), 0) AS auth_success"
+            )
+            ->selectRaw('COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS today_count', [$todayStart])
+            ->selectRaw("COALESCE(SUM(CASE WHEN activity_type IN ({$loginPh}) THEN 1 ELSE 0 END), 0) AS cat_login", $loginTypes)
+            ->selectRaw("COALESCE(SUM(CASE WHEN activity_type IN ({$agendaPh}) THEN 1 ELSE 0 END), 0) AS cat_agenda", $agendaTypes)
+            ->selectRaw("COALESCE(SUM(CASE WHEN activity_type IN ({$presensiPh}) THEN 1 ELSE 0 END), 0) AS cat_presensi", $presensiTypes)
+            ->selectRaw("COALESCE(SUM(CASE WHEN activity_type IN ({$userPh}) THEN 1 ELSE 0 END), 0) AS cat_user", $userTypes)
+            ->first();
+
         $summary = [
             'total_logs' => $logs->total(),
-            'auth_success' => (clone $baseMetricsQuery)->forCategory(ActivityLog::CATEGORY_LOGIN)->whereLike('activity_type', '%LOGIN%')->count(),
+            'auth_success' => (int) ($agg->auth_success ?? 0),
             'incident_count' => 0,
-            'today_count' => (clone $baseMetricsQuery)->where('created_at', '>=', now('Asia/Jakarta')->startOfDay())->count(),
+            'today_count' => (int) ($agg->today_count ?? 0),
             'categories' => [
-                'login' => (clone $baseMetricsQuery)->forCategory(ActivityLog::CATEGORY_LOGIN)->count(),
-                'agenda' => (clone $baseMetricsQuery)->forCategory(ActivityLog::CATEGORY_AGENDA)->count(),
-                'presensi' => (clone $baseMetricsQuery)->forCategory(ActivityLog::CATEGORY_PRESENSI)->count(),
-                'user' => (clone $baseMetricsQuery)->forCategory(ActivityLog::CATEGORY_USER)->count(),
+                'login' => (int) ($agg->cat_login ?? 0),
+                'agenda' => (int) ($agg->cat_agenda ?? 0),
+                'presensi' => (int) ($agg->cat_presensi ?? 0),
+                'user' => (int) ($agg->cat_user ?? 0),
             ],
         ];
 

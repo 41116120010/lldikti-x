@@ -123,4 +123,14 @@ return [
         'store' => env('APP_MAINTENANCE_STORE', 'database'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Operational Security & Diagnostics Flags
+    |--------------------------------------------------------------------------
+    */
+
+    'strict_queries' => filter_var(env('SIPERAPAT_STRICT_QUERIES', false), FILTER_VALIDATE_BOOLEAN),
+
+    'trusted_proxies' => env('TRUSTED_PROXIES', '127.0.0.1,::1'),
+
 ];

@@ -36,6 +36,7 @@ class ReportController extends Controller
         Gate::authorize('viewAny', Agenda::class);
 
         $user = Auth::user();
+        $user->loadMissing('unit');
 
         // Base scoped agenda query.
         // 'attendances' is intentionally NOT eager loaded: the view only needs the
@@ -103,17 +104,21 @@ class ReportController extends Controller
         $attendanceRate = $attendanceMetrics['attendance_rate'];
         $attendanceRateSubtext = $attendanceMetrics['attendance_rate_subtext'];
 
-        $units = $user->isAdministrator() ? Unit::active()->orderBy('nama_unit')->get() : collect();
+        $units = $user->isAdministrator()
+            ? (method_exists(Unit::class, 'cachedActive') ? Unit::cachedActive() : Unit::active()->orderBy('nama_unit')->get())
+            : collect();
         $unitStats = null;
         $memberStats = null;
 
+        $activeStatusFilter = $request->input('status');
+        $activeTipeFilter = $request->input('tipe_rapat') ?? $request->input('tipe');
+
         if ($user->isAdministrator()) {
             // Eliminate N+1 query: Fetch unit attendance stats with a single group-by
-            // aggregation. Scoped to the requested window and to the Administrator
-            // branch that actually consumes it — previously this ran for every role
-            // on every page load, scanning the whole attendances table.
+            // aggregation aligned with active date/status/tipe filters.
             $unitAttendanceQuery = Attendance::query()
                 ->join('users', 'attendances.user_id', '=', 'users.id')
+                ->join('agendas', 'attendances.agenda_id', '=', 'agendas.id')
                 ->whereNotNull('users.unit_id')
                 ->selectRaw('users.unit_id, count(*) as total')
                 ->groupBy('users.unit_id');
@@ -124,6 +129,12 @@ class ReportController extends Controller
                 $request->input('start_date'),
                 $request->input('end_date'),
             );
+            if ($activeStatusFilter && $activeStatusFilter !== 'all') {
+                $unitAttendanceQuery->where('agendas.status', $activeStatusFilter);
+            }
+            if ($activeTipeFilter && $activeTipeFilter !== 'all') {
+                $unitAttendanceQuery->where('agendas.tipe_rapat', $activeTipeFilter);
+            }
 
             $attendanceCountsByUnit = $unitAttendanceQuery->pluck('total', 'users.unit_id');
 
@@ -142,22 +153,29 @@ class ReportController extends Controller
                 });
         } elseif ($user->isAdmin() && $user->unit_id) {
             $memberAttendanceQuery = Attendance::query()
-                ->whereHas('user', function ($q) use ($user) {
-                    $q->where('unit_id', $user->unit_id);
-                })
-                ->selectRaw('user_id, count(*) as total')
-                ->groupBy('user_id');
+                ->join('users', 'attendances.user_id', '=', 'users.id')
+                ->join('agendas', 'attendances.agenda_id', '=', 'agendas.id')
+                ->where('users.unit_id', $user->unit_id)
+                ->selectRaw('attendances.user_id, count(*) as total')
+                ->groupBy('attendances.user_id');
 
             $this->applyDateRange(
                 $memberAttendanceQuery,
-                'signed_at',
+                'attendances.signed_at',
                 $request->input('start_date'),
                 $request->input('end_date'),
             );
+            if ($activeStatusFilter && $activeStatusFilter !== 'all') {
+                $memberAttendanceQuery->where('agendas.status', $activeStatusFilter);
+            }
+            if ($activeTipeFilter && $activeTipeFilter !== 'all') {
+                $memberAttendanceQuery->where('agendas.tipe_rapat', $activeTipeFilter);
+            }
 
             $memberAttendanceCounts = $memberAttendanceQuery->pluck('total', 'user_id');
 
             $memberStats = User::forUnit($user->unit_id)
+                ->with('unit')
                 ->orderBy('name')
                 ->paginate(5, ['*'], 'page_members')
                 ->withQueryString()
@@ -204,15 +222,18 @@ class ReportController extends Controller
             'invitedUsers.unit',
         ]);
 
-        // Preload attendance records for effective pimpinan & notulis so signature blocks do not issue extra queries
+        // Preload attendance records for effective pimpinan, notulis, and optional signer 3
+        // so signature blocks never issue inline queries or lazy-loads in Blade.
+        $resolvedConfig = $agenda->resolved_report_config;
         $roleUserIds = array_values(array_unique(array_filter([
             $agenda->effective_pimpinan?->id,
             $agenda->effective_notulis?->id,
+            ! empty($resolvedConfig['signer3_user_id']) ? (int) $resolvedConfig['signer3_user_id'] : null,
         ])));
 
         if (! empty($roleUserIds)) {
             $agenda->load([
-                'attendances' => fn ($q) => $q->whereIn('user_id', $roleUserIds),
+                'attendances' => fn ($q) => $q->with('user.unit')->whereIn('user_id', $roleUserIds),
             ]);
             $agenda->attendances->each(fn ($att) => $att->setRelation('agenda', $agenda));
         } else {
@@ -450,10 +471,14 @@ class ReportController extends Controller
 
         if ($unitId = $request->input('unit_id')) {
             if ($user->isAdministrator() && $unitId !== 'all') {
-                $query->where(function ($q) use ($unitId) {
+                $uid = (int) $unitId;
+                $query->where(function ($q) use ($uid) {
                     $q->where('is_all_units', true)
-                        ->orWhereHas('units', function ($sub) use ($unitId) {
-                            $sub->where('units.id', (int) $unitId);
+                        ->orWhereHas('units', function ($sub) use ($uid) {
+                            $sub->where('units.id', $uid);
+                        })
+                        ->orWhereHas('invitedUsers', function ($sub) use ($uid) {
+                            $sub->where('users.unit_id', $uid);
                         });
                 });
             }
@@ -474,6 +499,20 @@ class ReportController extends Controller
 
         $user = Auth::user();
         $query = Agenda::visibleTo($user)
+            ->select([
+                'id',
+                'created_by',
+                'pimpinan_id',
+                'notulis_id',
+                'judul_rapat',
+                'jenis_rapat',
+                'tipe_rapat',
+                'lokasi_ruang',
+                'waktu_mulai',
+                'waktu_selesai',
+                'status',
+            ])
+            ->selectRaw("CASE WHEN notulensi IS NOT NULL AND TRIM(notulensi) != '' THEN 1 ELSE 0 END AS has_notulen_flag")
             ->with([
                 'creator:id,name',
                 'pimpinan:id,name',
@@ -546,7 +585,7 @@ class ReportController extends Controller
                     };
 
                     // Status Notulensi Resmi
-                    $hasNotulen = !empty(trim(strip_tags((string) $agenda->notulensi)));
+                    $hasNotulen = (bool) $agenda->has_notulen_flag;
                     $statusNotulensi = match (true) {
                         $hasNotulen => 'Lengkap',
                         $agenda->status === 'completed' => 'Belum Diisi',

@@ -4,6 +4,7 @@ namespace App\Http\Requests\Agenda;
 
 use App\Support\Html;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateMinutesRequest extends FormRequest
 {
@@ -76,7 +77,7 @@ class UpdateMinutesRequest extends FormRequest
             'signer3_role' => ['nullable', 'string', 'max:100'],
             'signer3_name' => ['nullable', 'string', 'max:150'],
             'signer3_nip' => ['nullable', 'string', 'max:50'],
-            'signer3_user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'signer3_user_id' => ['nullable', 'integer', Rule::exists('users', 'id')->where('is_active', true)],
             'show_signer3_signature' => ['nullable', 'boolean'],
             'show_tembusan' => ['nullable', 'boolean'],
             'tembusan' => ['nullable', 'string', 'max:2000'],

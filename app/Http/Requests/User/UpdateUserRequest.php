@@ -3,9 +3,11 @@
 namespace App\Http\Requests\User;
 
 use App\Enums\UserRole;
+use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\Validator;
 
 class UpdateUserRequest extends FormRequest
 {
@@ -120,6 +122,33 @@ class UpdateUserRequest extends FormRequest
             'jabatan' => ['nullable', 'string', 'max:150'],
             'pangkat_golongan' => ['nullable', 'string', 'max:100'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator) {
+            $currentUser = $this->user();
+            $targetUser = $this->route('user');
+
+            if (! $currentUser || ! ($targetUser instanceof User) || $currentUser->isAdministrator()) {
+                return;
+            }
+
+            if ((int) $targetUser->id === (int) $currentUser->id) {
+                $currentRole = $targetUser->role instanceof UserRole ? $targetUser->role->value : (string) $targetUser->role;
+                if ($this->filled('role') && $this->input('role') !== $currentRole) {
+                    $validator->errors()->add('role', 'Anda tidak memiliki wewenang untuk mengubah peran (role) akun Anda sendiri.');
+                }
+
+                if ($this->has('unit_id') && (int) $this->input('unit_id') !== (int) $targetUser->unit_id) {
+                    $validator->errors()->add('unit_id', 'Anda tidak memiliki wewenang untuk mengubah unit kerja akun Anda sendiri.');
+                }
+
+                if (($this->has('is_active') || $this->has('status')) && ! $this->boolean('is_active')) {
+                    $validator->errors()->add('is_active', 'Anda tidak dapat menonaktifkan akun Anda sendiri.');
+                }
+            }
+        });
     }
 
     public function attributes(): array

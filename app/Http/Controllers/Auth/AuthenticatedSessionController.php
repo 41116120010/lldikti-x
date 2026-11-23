@@ -34,6 +34,9 @@ class AuthenticatedSessionController extends Controller
         $request->session()->regenerate();
 
         $user = Auth::user();
+        if ($user) {
+            $request->session()->put('auth_session_version', (int) ($user->session_version ?? 1));
+        }
 
         // Audit Log
         ActivityLogger::log(

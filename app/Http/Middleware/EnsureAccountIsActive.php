@@ -48,6 +48,25 @@ class EnsureAccountIsActive
                 ->withErrors(['login' => self::INACTIVE_MESSAGE]);
         }
 
+        if ($user && ! ($request->expectsJson() || $request->is('api/*')) && $request->hasSession()) {
+            $currentVersion = (int) ($user->session_version ?? 1);
+
+            if ($request->session()->has('auth_session_version')) {
+                if ((int) $request->session()->get('auth_session_version') !== $currentVersion) {
+                    Auth::guard('web')->logout();
+                    $request->session()->invalidate();
+                    $request->session()->regenerateToken();
+
+                    return redirect()
+                        ->route('login')
+                        ->with('error', 'Sesi Anda telah berakhir karena pembaruan keamanan akun. Silakan masuk kembali.')
+                        ->withErrors(['login' => 'Sesi Anda telah berakhir karena pembaruan keamanan akun. Silakan masuk kembali.']);
+                }
+            } else {
+                $request->session()->put('auth_session_version', $currentVersion);
+            }
+        }
+
         return $next($request);
     }
 }

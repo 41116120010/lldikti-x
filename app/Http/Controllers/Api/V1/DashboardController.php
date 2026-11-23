@@ -21,9 +21,10 @@ class DashboardController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
+        $user->loadMissing('unit');
 
-        // 1. Status tallies in a single pass
-        $agendaCounts = Agenda::visibleTo($user)
+        // 1. Status tallies in a single pass using accessibleTo() to enforce staff confidentiality
+        $agendaCounts = Agenda::accessibleTo($user)
             ->selectRaw('COUNT(*) AS total')
             ->selectRaw("SUM(CASE WHEN status = 'ongoing' THEN 1 ELSE 0 END) AS ongoing")
             ->selectRaw("SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed")
@@ -33,7 +34,7 @@ class DashboardController extends Controller
             'total_agendas' => (int) ($agendaCounts->total ?? 0),
             'ongoing_agendas' => (int) ($agendaCounts->ongoing ?? 0),
             'completed_agendas' => (int) ($agendaCounts->completed ?? 0),
-            'upcoming_agendas' => Agenda::visibleTo($user)->upcoming()->count(),
+            'upcoming_agendas' => Agenda::accessibleTo($user)->upcoming()->count(),
         ];
 
         if ($user->isAdministrator()) {
@@ -51,13 +52,14 @@ class DashboardController extends Controller
 
         $stats = array_merge($stats, AttendanceMetricsService::forDashboardOrReport($user));
 
-        // 2. Active / relevant agendas for dashboard
-        $activeAgendas = Agenda::visibleTo($user)
+        // 2. Active / relevant agendas for dashboard (zero N+1 eager loading)
+        $activeAgendas = Agenda::accessibleTo($user)
             ->with([
                 'creator.unit',
-                'pimpinan',
-                'notulis',
+                'pimpinan.unit',
+                'notulis.unit',
                 'units',
+                'invitedUsers' => fn ($q) => $q->where('users.id', $user->id),
                 'attendances' => fn ($q) => $q->where('user_id', $user->id),
             ])
             ->withCount('attendances')
@@ -69,9 +71,9 @@ class DashboardController extends Controller
 
         Agenda::preloadTotalInvited($activeAgendas);
 
-        // 3. User recent attendances
+        // 3. User recent attendances (preload agenda roles so AttendanceResource::nomor_ba never lazy-loads)
         $recentAttendances = Attendance::where('user_id', $user->id)
-            ->with('agenda')
+            ->with(['agenda.creator', 'agenda.pimpinan', 'agenda.notulis', 'user.unit'])
             ->latest('signed_at')
             ->take(5)
             ->get();

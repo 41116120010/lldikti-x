@@ -320,6 +320,31 @@ class Agenda extends Model
     }
 
     /**
+     * Scope for agendas genuinely accessible to the user, combining visibility with
+     * staff confidentiality rules (hiding draft/cancelled and unattended completed agendas).
+     *
+     * @param  Builder<Agenda>  $query
+     */
+    public function scopeAccessibleTo(Builder $query, User $user): Builder
+    {
+        $query->visibleTo($user);
+
+        if ($user->isStaff()) {
+            $query->whereNotIn('status', ['draft', 'cancelled'])
+                ->where(function (Builder $q) use ($user) {
+                    $q->where('status', '!=', 'completed')
+                        ->orWhere('pimpinan_id', $user->id)
+                        ->orWhere('notulis_id', $user->id)
+                        ->orWhereHas('attendances', function (Builder $attQuery) use ($user) {
+                            $attQuery->where('user_id', $user->id);
+                        });
+                });
+        }
+
+        return $query;
+    }
+
+    /**
      * Unit kerja milik pembuat agenda, atau null bila tidak diketahui.
      *
      * Policies need this on every authorisation check, and reading $agenda->creator
@@ -1074,23 +1099,26 @@ class Agenda extends Model
         if ($selectedUserAgendas !== []) {
             $selectedUserAgendaIds = array_map(fn (self $agenda) => $agenda->id, $selectedUserAgendas);
 
-            $pivotAttendedSub = DB::table('agenda_users')
-                ->whereIn('agenda_id', $selectedUserAgendaIds)
-                ->select('agenda_id', 'user_id');
-            $pimpinanAttendedSub = DB::table('agendas')
-                ->whereIn('id', $selectedUserAgendaIds)
-                ->whereRaw('COALESCE(pimpinan_id, created_by) IS NOT NULL')
-                ->selectRaw('id AS agenda_id, COALESCE(pimpinan_id, created_by) AS user_id');
-            $notulisAttendedSub = DB::table('agendas')
-                ->whereIn('id', $selectedUserAgendaIds)
-                ->whereRaw('COALESCE(notulis_id, created_by) IS NOT NULL')
-                ->selectRaw('id AS agenda_id, COALESCE(notulis_id, created_by) AS user_id');
-            $eligibleSelectedUnion = $pivotAttendedSub
-                ->union($pimpinanAttendedSub)
-                ->union($notulisAttendedSub);
+            $buildSelectedUserUnion = static function () use ($selectedUserAgendaIds) {
+                $pivotSub = DB::table('agenda_users')
+                    ->whereIn('agenda_id', $selectedUserAgendaIds)
+                    ->select('agenda_id', 'user_id');
+
+                $pimpinanSub = DB::table('agendas')
+                    ->whereIn('id', $selectedUserAgendaIds)
+                    ->whereRaw('COALESCE(pimpinan_id, created_by) IS NOT NULL')
+                    ->selectRaw('id AS agenda_id, COALESCE(pimpinan_id, created_by) AS user_id');
+
+                $notulisSub = DB::table('agendas')
+                    ->whereIn('id', $selectedUserAgendaIds)
+                    ->whereRaw('COALESCE(notulis_id, created_by) IS NOT NULL')
+                    ->selectRaw('id AS agenda_id, COALESCE(notulis_id, created_by) AS user_id');
+
+                return $pivotSub->unionAll($pimpinanSub)->unionAll($notulisSub);
+            };
 
             $selectedUsersAttendedCounts = DB::table('attendances')
-                ->joinSub($eligibleSelectedUnion, 'eligible', function ($join) {
+                ->joinSub($buildSelectedUserUnion(), 'eligible', function ($join) {
                     $join->on('eligible.agenda_id', '=', 'attendances.agenda_id')
                         ->on('eligible.user_id', '=', 'attendances.user_id');
                 })
@@ -1098,28 +1126,8 @@ class Agenda extends Model
                 ->groupBy('attendances.agenda_id')
                 ->pluck('cnt', 'agenda_id');
 
-            foreach ($selectedUserAgendas as $agenda) {
-                $agenda->setPreloadedInvitedAttended((int) ($selectedUsersAttendedCounts[$agenda->id] ?? 0));
-            }
-
-            $pivotSub = DB::table('agenda_users')
-                ->whereIn('agenda_id', $selectedUserAgendaIds)
-                ->select('agenda_id', 'user_id');
-
-            $pimpinanSub = DB::table('agendas')
-                ->whereIn('id', $selectedUserAgendaIds)
-                ->whereRaw('COALESCE(pimpinan_id, created_by) IS NOT NULL')
-                ->selectRaw('id AS agenda_id, COALESCE(pimpinan_id, created_by) AS user_id');
-
-            $notulisSub = DB::table('agendas')
-                ->whereIn('id', $selectedUserAgendaIds)
-                ->whereRaw('COALESCE(notulis_id, created_by) IS NOT NULL')
-                ->selectRaw('id AS agenda_id, COALESCE(notulis_id, created_by) AS user_id');
-
-            $unionQuery = $pivotSub->union($pimpinanSub)->union($notulisSub);
-
             $selectedUserCounts = DB::query()
-                ->fromSub($unionQuery, 'invited')
+                ->fromSub($buildSelectedUserUnion(), 'invited')
                 ->join('users', 'users.id', '=', 'invited.user_id')
                 ->where('users.is_active', true)
                 ->groupBy('invited.agenda_id')
@@ -1127,6 +1135,7 @@ class Agenda extends Model
                 ->pluck('invited_count', 'invited.agenda_id');
 
             foreach ($selectedUserAgendas as $agenda) {
+                $agenda->setPreloadedInvitedAttended((int) ($selectedUsersAttendedCounts[$agenda->id] ?? 0));
                 $agenda->setPreloadedTotalInvited((int) ($selectedUserCounts[$agenda->id] ?? 0));
             }
         }
@@ -1134,39 +1143,35 @@ class Agenda extends Model
         if ($selectedUnitAgendas !== []) {
             $selectedUnitAgendaIds = array_map(fn (self $agenda) => $agenda->id, $selectedUnitAgendas);
 
-            $unitUsersSub = DB::table('agenda_units')
-                ->join('users', 'users.unit_id', '=', 'agenda_units.unit_id')
-                ->where('users.is_active', true)
-                ->whereIn('agenda_units.agenda_id', $selectedUnitAgendaIds)
-                ->selectRaw('agenda_units.agenda_id, users.id AS user_id');
+            $buildSelectedUnitUnion = static function () use ($selectedUnitAgendaIds) {
+                $unitUsersSub = DB::table('agenda_units')
+                    ->join('users', 'users.unit_id', '=', 'agenda_units.unit_id')
+                    ->where('users.is_active', true)
+                    ->whereIn('agenda_units.agenda_id', $selectedUnitAgendaIds)
+                    ->selectRaw('agenda_units.agenda_id, users.id AS user_id');
 
-            $adHocSub = DB::table('agenda_users')
-                ->whereIn('agenda_id', $selectedUnitAgendaIds)
-                ->select('agenda_id', 'user_id');
+                $adHocSub = DB::table('agenda_users')
+                    ->whereIn('agenda_id', $selectedUnitAgendaIds)
+                    ->select('agenda_id', 'user_id');
 
-            $unitUsersAttendedSub = DB::table('agenda_units')
-                ->join('users', 'users.unit_id', '=', 'agenda_units.unit_id')
-                ->whereIn('agenda_units.agenda_id', $selectedUnitAgendaIds)
-                ->where('users.is_active', true)
-                ->selectRaw('agenda_units.agenda_id, users.id AS user_id');
-            $extraUsersAttendedSub = DB::table('agenda_users')
-                ->whereIn('agenda_id', $selectedUnitAgendaIds)
-                ->select('agenda_id', 'user_id');
-            $pimpinanUnitAttendedSub = DB::table('agendas')
-                ->whereIn('id', $selectedUnitAgendaIds)
-                ->whereRaw('COALESCE(pimpinan_id, created_by) IS NOT NULL')
-                ->selectRaw('id AS agenda_id, COALESCE(pimpinan_id, created_by) AS user_id');
-            $notulisUnitAttendedSub = DB::table('agendas')
-                ->whereIn('id', $selectedUnitAgendaIds)
-                ->whereRaw('COALESCE(notulis_id, created_by) IS NOT NULL')
-                ->selectRaw('id AS agenda_id, COALESCE(notulis_id, created_by) AS user_id');
-            $eligibleUnitUnion = $unitUsersAttendedSub
-                ->union($extraUsersAttendedSub)
-                ->union($pimpinanUnitAttendedSub)
-                ->union($notulisUnitAttendedSub);
+                $pimpinanUnitSub = DB::table('agendas')
+                    ->whereIn('id', $selectedUnitAgendaIds)
+                    ->whereRaw('COALESCE(pimpinan_id, created_by) IS NOT NULL')
+                    ->selectRaw('id AS agenda_id, COALESCE(pimpinan_id, created_by) AS user_id');
+
+                $notulisUnitSub = DB::table('agendas')
+                    ->whereIn('id', $selectedUnitAgendaIds)
+                    ->whereRaw('COALESCE(notulis_id, created_by) IS NOT NULL')
+                    ->selectRaw('id AS agenda_id, COALESCE(notulis_id, created_by) AS user_id');
+
+                return $unitUsersSub
+                    ->unionAll($adHocSub)
+                    ->unionAll($pimpinanUnitSub)
+                    ->unionAll($notulisUnitSub);
+            };
 
             $selectedUnitsAttendedCounts = DB::table('attendances')
-                ->joinSub($eligibleUnitUnion, 'eligible', function ($join) {
+                ->joinSub($buildSelectedUnitUnion(), 'eligible', function ($join) {
                     $join->on('eligible.agenda_id', '=', 'attendances.agenda_id')
                         ->on('eligible.user_id', '=', 'attendances.user_id');
                 })
@@ -1174,24 +1179,8 @@ class Agenda extends Model
                 ->groupBy('attendances.agenda_id')
                 ->pluck('cnt', 'agenda_id');
 
-            foreach ($selectedUnitAgendas as $agenda) {
-                $agenda->setPreloadedInvitedAttended((int) ($selectedUnitsAttendedCounts[$agenda->id] ?? 0));
-            }
-
-            $pimpinanUnitSub = DB::table('agendas')
-                ->whereIn('id', $selectedUnitAgendaIds)
-                ->whereRaw('COALESCE(pimpinan_id, created_by) IS NOT NULL')
-                ->selectRaw('id AS agenda_id, COALESCE(pimpinan_id, created_by) AS user_id');
-
-            $notulisUnitSub = DB::table('agendas')
-                ->whereIn('id', $selectedUnitAgendaIds)
-                ->whereRaw('COALESCE(notulis_id, created_by) IS NOT NULL')
-                ->selectRaw('id AS agenda_id, COALESCE(notulis_id, created_by) AS user_id');
-
-            $unitUnionQuery = $unitUsersSub->union($adHocSub)->union($pimpinanUnitSub)->union($notulisUnitSub);
-
             $selectedUnitCounts = DB::query()
-                ->fromSub($unitUnionQuery, 'invited')
+                ->fromSub($buildSelectedUnitUnion(), 'invited')
                 ->join('users', 'users.id', '=', 'invited.user_id')
                 ->where('users.is_active', true)
                 ->groupBy('invited.agenda_id')
@@ -1199,6 +1188,7 @@ class Agenda extends Model
                 ->pluck('invited_count', 'invited.agenda_id');
 
             foreach ($selectedUnitAgendas as $agenda) {
+                $agenda->setPreloadedInvitedAttended((int) ($selectedUnitsAttendedCounts[$agenda->id] ?? 0));
                 $agenda->setPreloadedTotalInvited((int) ($selectedUnitCounts[$agenda->id] ?? 0));
             }
         }
@@ -1301,8 +1291,16 @@ class Agenda extends Model
         return $query->where(function (Builder $q) use ($userId, $unitId) {
             $q->where('is_all_units', true)
                 ->orWhere('target_type', 'all_units')
-                ->orWhereRaw('COALESCE(pimpinan_id, created_by) = ?', [$userId])
-                ->orWhereRaw('COALESCE(notulis_id, created_by) = ?', [$userId])
+                ->orWhere('pimpinan_id', $userId)
+                ->orWhere(function (Builder $pq) use ($userId) {
+                    $pq->whereNull('pimpinan_id')
+                        ->where('created_by', $userId);
+                })
+                ->orWhere('notulis_id', $userId)
+                ->orWhere(function (Builder $nq) use ($userId) {
+                    $nq->whereNull('notulis_id')
+                        ->where('created_by', $userId);
+                })
                 ->orWhereHas('invitedUsers', fn (Builder $iq) => $iq->where('users.id', $userId));
 
             if ($unitId) {

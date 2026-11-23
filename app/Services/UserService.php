@@ -3,9 +3,9 @@
 namespace App\Services;
 
 use App\Models\User;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Schema;
 
 class UserService
 {
@@ -47,6 +47,10 @@ class UserService
      */
     public function updateUser(User $user, User $actor, array $validated, ?bool $isActive = null): User
     {
+        if ($actor->isStaff()) {
+            throw new AuthorizationException('Anda tidak memiliki wewenang untuk mengubah data pengguna.');
+        }
+
         $oldData = $user->only(['name', 'nip', 'username', 'email', 'role', 'unit_id', 'is_active', 'phone']);
         $passwordChanged = false;
 
@@ -58,9 +62,16 @@ class UserService
             $passwordChanged = true;
         }
 
-        // Scoping for Admin Unit
+        // Scoping & anti-self-escalation for non-Administrator actors
         if ($actor->isAdmin()) {
             $validated['unit_id'] = $actor->unit_id;
+            if (($validated['role'] ?? '') === 'administrator') {
+                $validated['role'] = 'staff';
+            }
+            if ((int) $user->id === (int) $actor->id) {
+                unset($validated['role'], $validated['unit_id'], $validated['is_active']);
+                $isActive = null;
+            }
         }
 
         if ($isActive !== null) {
@@ -72,9 +83,13 @@ class UserService
         DB::transaction(function () use ($user, $validated, $oldData, $passwordChanged, $deactivated) {
             $user->update($validated);
 
-            // Revoke active API tokens on critical changes (password change or deactivation)
-            if (($passwordChanged || $deactivated) && method_exists($user, 'tokens')) {
-                $user->tokens()->delete();
+            if ($passwordChanged || $deactivated) {
+                $user->session_version = ((int) $user->session_version) + 1;
+                $user->save();
+
+                if (method_exists($user, 'tokens')) {
+                    $user->tokens()->delete();
+                }
             }
 
             if ($deactivated) {
@@ -113,9 +128,13 @@ class UserService
         $userId = $user->id;
 
         DB::transaction(function () use ($user, $name, $nip, $userId) {
+            $user->session_version = ((int) $user->session_version) + 1;
+            $user->save();
+
             if (method_exists($user, 'tokens')) {
                 $user->tokens()->delete();
             }
+            $this->revokeWebSessions($user);
 
             $user->delete();
 
@@ -135,7 +154,7 @@ class UserService
      */
     public function toggleStatus(User $user, User $actor): string
     {
-        if ($user->id === $actor->id) {
+        if ((int) $user->id === (int) $actor->id) {
             throw new \DomainException('Anda tidak dapat menonaktifkan akun Anda sendiri.');
         }
 
@@ -144,6 +163,9 @@ class UserService
             $lockedUser = User::whereKey($user->getKey())->lockForUpdate()->firstOrFail();
 
             $lockedUser->is_active = !$lockedUser->is_active;
+            if (! $lockedUser->is_active) {
+                $lockedUser->session_version = ((int) $lockedUser->session_version) + 1;
+            }
             $lockedUser->save();
 
             // Revoke tokens and active web sessions if deactivated
@@ -188,8 +210,13 @@ class UserService
         DB::transaction(function () use ($user, $updateData, $isPasswordChanged) {
             $user->update($updateData);
 
-            if ($isPasswordChanged && method_exists($user, 'tokens')) {
-                $user->tokens()->delete();
+            if ($isPasswordChanged) {
+                $user->session_version = ((int) $user->session_version) + 1;
+                $user->save();
+
+                if (method_exists($user, 'tokens')) {
+                    $user->tokens()->delete();
+                }
             }
 
             $description = $isPasswordChanged
@@ -216,10 +243,10 @@ class UserService
      */
     private function revokeWebSessions(User $user): void
     {
-        $sessionTable = (string) config('session.table', 'sessions');
-
-        if (Schema::hasTable($sessionTable)) {
-            DB::table($sessionTable)->where('user_id', $user->id)->delete();
+        if (config('session.driver') === 'database') {
+            DB::table((string) config('session.table', 'sessions'))
+                ->where('user_id', $user->id)
+                ->delete();
         }
     }
 }
