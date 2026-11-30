@@ -136,7 +136,7 @@ class AgendaRoleDelegationTest extends TestCase
                 'kesimpulan' => '<p>RTL: Laporan diserahkan pekan depan.</p>',
             ]);
 
-        $response->assertRedirect("/agendas/{$agenda->id}");
+        $response->assertRedirect(route('admin.agendas.show', $agenda));
         $response->assertSessionHas('success');
 
         $agenda->refresh();
@@ -347,9 +347,9 @@ class AgendaRoleDelegationTest extends TestCase
     {
         $superadmin = User::where('role', 'administrator')->first();
         $adminAkademik = User::whereHas('unit', fn($q) => $q->where('kode_unit', 'POKJA-AKM'))->firstOrFail();
-        $adminAkademik->update(['role' => 'admin']);
+        $adminAkademik->update(['role' => 'admin', 'is_active' => true]);
         $adminKelembagaan = User::whereHas('unit', fn($q) => $q->where('kode_unit', 'POKJA-KLB'))->firstOrFail();
-        $adminKelembagaan->update(['role' => 'admin']);
+        $adminKelembagaan->update(['role' => 'admin', 'is_active' => true]);
 
         // 1. Universal meeting currently ONGOING, Admin Akademik is appointed as Pimpinan
         $agenda = Agenda::create([

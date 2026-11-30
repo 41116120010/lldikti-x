@@ -116,7 +116,8 @@ class AgendaController extends Controller
         $agendaId = $request->query('agenda_id');
         $targetAgenda = $agendaId ? Agenda::find((int) $agendaId) : null;
 
-        $canManageForAgenda = $targetAgenda !== null && Gate::allows('manageParticipants', $targetAgenda);
+        $canManageForAgenda = $targetAgenda !== null
+            && (Gate::allows('manageParticipants', $targetAgenda) || Gate::allows('update', $targetAgenda));
 
         if ($user?->isStaff()) {
             if (! $canManageForAgenda) {
@@ -415,7 +416,7 @@ class AgendaController extends Controller
                 suratEdaran: $request->file('surat_edaran'),
             );
 
-            if ($updatedAgenda->surat_edaran_type === 'digital' && $request->boolean('open_surat_edaran_after_save')) {
+            if ($updatedAgenda->surat_edaran_type === 'digital' && $request->boolean('open_surat_edaran_after_save') && Gate::allows('manageCircular', $updatedAgenda)) {
                 return redirect()->route('admin.agendas.surat-edaran', $updatedAgenda)
                     ->with('success', "Agenda rapat '{$updatedAgenda->judul_rapat}' berhasil diperbarui. Silakan sesuaikan isi naskah surat undangan resmi.");
             }
@@ -484,10 +485,24 @@ class AgendaController extends Controller
     }
 
     /**
+     * Resolve the appropriate agenda detail URL according to management/monitoring vs participant policy.
+     */
+    private function resolveAgendaDetailRoute(Agenda $agenda): string
+    {
+        return Gate::allows('view', $agenda)
+            ? route('admin.agendas.show', $agenda)
+            : route('agendas.show', $agenda);
+    }
+
+    /**
      * Resolve safe back URL preserving /admin/agendas filters without open redirect risk.
      */
     private function resolveSafeAgendaIndexBackUrl(): string
     {
+        if (! Gate::allows('viewAny', Agenda::class)) {
+            return route('dashboard');
+        }
+
         $indexUrl = route('admin.agendas.index');
         $previousUrl = url()->previous();
         if (! $previousUrl) {
@@ -703,11 +718,7 @@ class AgendaController extends Controller
             ]);
         }
 
-        $redirectRoute = Auth::user()?->isStaff()
-            ? route('agendas.show', $agenda)
-            : route('admin.agendas.show', $agenda);
-
-        return redirect($redirectRoute)
+        return redirect($this->resolveAgendaDetailRoute($agenda))
             ->with('success', 'Notulensi dan pengaturan dokumen rapat berhasil disimpan.');
     }
 
@@ -800,11 +811,7 @@ class AgendaController extends Controller
             ]);
         }
 
-        $redirectRoute = Auth::user()?->isStaff()
-            ? route('agendas.show', $agenda)
-            : route('admin.agendas.show', $agenda);
-
-        return redirect($redirectRoute)
+        return redirect($this->resolveAgendaDetailRoute($agenda))
             ->with('success', 'Naskah surat dinas resmi berhasil disimpan dan siap didistribusikan.');
     }
 
@@ -888,8 +895,8 @@ class AgendaController extends Controller
                     }
                 }
 
-                if (Auth::user()?->isStaff()) {
-                    return redirect()->route('agendas.show', $agenda)->with('error', $errorMsg);
+                if (! Gate::allows('manageCircular', $agenda)) {
+                    return redirect($this->resolveAgendaDetailRoute($agenda))->with('error', $errorMsg);
                 }
 
                 return redirect()->route('admin.agendas.surat-edaran', $agenda)->with('error', $errorMsg);

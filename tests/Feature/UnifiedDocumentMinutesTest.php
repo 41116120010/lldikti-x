@@ -250,7 +250,7 @@ class UnifiedDocumentMinutesTest extends TestCase
             ]
         );
 
-        $saveResponse->assertRedirect(route('agendas.show', $this->agenda));
+        $saveResponse->assertRedirect(route('admin.agendas.show', $this->agenda));
         $saveResponse->assertSessionHas('success');
 
         $this->agenda->refresh();

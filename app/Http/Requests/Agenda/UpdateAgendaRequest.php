@@ -116,12 +116,15 @@ class UpdateAgendaRequest extends FormRequest
     {
         $user = $this->user();
         $isAdministrator = $user?->isAdministrator() ?? false;
+        $agenda = $this->route('agenda');
+        $existingIsAllUnits = $agenda instanceof Agenda
+            && ($agenda->target_type === 'all_units' || (bool) $agenda->is_all_units);
 
         $targetTypeRule = ['required', 'string'];
-        if (! $isAdministrator) {
-            $targetTypeRule[] = Rule::in(['selected_units', 'selected_users']);
-        } else {
+        if ($isAdministrator || $existingIsAllUnits) {
             $targetTypeRule[] = Rule::in(['all_units', 'selected_units', 'selected_users']);
+        } else {
+            $targetTypeRule[] = Rule::in(['selected_units', 'selected_users']);
         }
 
         return [

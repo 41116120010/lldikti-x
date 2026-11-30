@@ -116,14 +116,14 @@ class AgendaPolicy
             return true;
         }
 
+        // Pemimpin rapat yang ditunjuk (baik admin unit maupun staf) berhak mengelola rapat saat terjadwal / berlangsung
+        if ($this->isActiveAppointedLeader($user, $agenda)) {
+            return true;
+        }
+
         if ($user->isAdmin()) {
             // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama
             if ((int) $agenda->created_by === (int) $user->id || ($user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id)) {
-                return true;
-            }
-
-            // Admin unit yang ditunjuk sebagai pemimpin rapat khusus saat rapat berlangsung
-            if ($this->isAppointedLeaderDuringSession($user, $agenda)) {
                 return true;
             }
         }
@@ -181,14 +181,14 @@ class AgendaPolicy
             return true;
         }
 
+        // Pemimpin rapat yang ditunjuk (baik admin unit maupun staf) berhak memulai/mengubah status rapat saat terjadwal / berlangsung
+        if ($this->isActiveAppointedLeader($user, $agenda)) {
+            return true;
+        }
+
         if ($user->isAdmin()) {
             // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama
             if ((int) $agenda->created_by === (int) $user->id || ($user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id)) {
-                return true;
-            }
-
-            // Admin unit yang ditunjuk sebagai pemimpin rapat khusus saat rapat berlangsung
-            if ($this->isAppointedLeaderDuringSession($user, $agenda)) {
                 return true;
             }
         }
@@ -305,16 +305,17 @@ class AgendaPolicy
     }
 
     /**
-     * Whether the user was appointed as the meeting leader during a live meeting.
+     * Whether the user was appointed as the meeting leader while the meeting is scheduled or ongoing.
      *
      * Operational mutation rights (editing details, assigning roles, and starting/closing
-     * the meeting via status updates) are restricted strictly to the appointed leader
-     * (`pimpinan_id`) when the user is an Admin Unit during an `ongoing` session — never
-     * the minute taker (`notulis_id`), whose live-session scope is limited to minutes.
+     * the meeting via status updates) apply to the appointed leader (`pimpinan_id`), regardless
+     * of whether their system role is Admin Unit or Staff, while the agenda is `scheduled` or
+     * `ongoing` — never the minute taker (`notulis_id`), whose live-session scope is limited to
+     * minutes. Once `completed` or `cancelled`, mutation control ends automatically.
      */
-    private function isAppointedLeaderDuringSession(User $user, Agenda $agenda): bool
+    private function isActiveAppointedLeader(User $user, Agenda $agenda): bool
     {
-        if ($agenda->status !== 'ongoing') {
+        if (! in_array($agenda->status, ['scheduled', 'ongoing'], true)) {
             return false;
         }
 

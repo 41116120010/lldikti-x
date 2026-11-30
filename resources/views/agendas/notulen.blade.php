@@ -65,7 +65,7 @@
         <!-- Left: Back Navigation -->
         <div class="flex items-center gap-3">
             <a
-                href="{{ auth()->user()->isStaff() ? route('agendas.show', $agenda) : route('admin.agendas.show', $agenda) }}"
+                href="{{ auth()->user()->can('view', $agenda) ? route('admin.agendas.show', $agenda) : route('agendas.show', $agenda) }}"
                 class="button secondary text-xs font-bold inline-flex items-center gap-1.5"
                 title="Kembali ke halaman rincian agenda rapat"
             >

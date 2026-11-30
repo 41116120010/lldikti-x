@@ -26,7 +26,8 @@ class UserController extends Controller
         $agendaId = $request->query('agenda_id');
         $targetAgenda = $agendaId ? Agenda::find((int) $agendaId) : null;
 
-        $canManageForAgenda = $targetAgenda !== null && Gate::allows('manageParticipants', $targetAgenda);
+        $canManageForAgenda = $targetAgenda !== null
+            && (Gate::allows('manageParticipants', $targetAgenda) || Gate::allows('update', $targetAgenda));
 
         if (! Gate::allows('create', Agenda::class) && ! $canManageForAgenda) {
             Gate::authorize('create', Agenda::class);

@@ -194,10 +194,16 @@ class AgendaService
         $oldStatus = $agenda->status;
         $oldData = $agenda->only($auditFields);
         $wasDigital = $agenda->is_surat_edaran_digital;
-        $requestedType = $validated['surat_edaran_type'] ?? null;
-        $targetSuratType = ($suratEdaran !== null && $requestedType !== 'digital')
-            ? 'upload'
-            : ($requestedType ?? ($agenda->surat_edaran_type ?? 'upload'));
+        $canManageCircular = $actor->can('manageCircular', $agenda);
+        if (! $canManageCircular) {
+            $suratEdaran = null;
+            $targetSuratType = $agenda->surat_edaran_type ?? 'upload';
+        } else {
+            $requestedType = $validated['surat_edaran_type'] ?? null;
+            $targetSuratType = ($suratEdaran !== null && $requestedType !== 'digital')
+                ? 'upload'
+                : ($requestedType ?? ($agenda->surat_edaran_type ?? 'upload'));
+        }
 
         $oldCircularPath = $agenda->surat_edaran_path;
         $oldCustomLogoPath = $agenda->surat_edaran_config['custom_logo_path'] ?? null;
@@ -225,8 +231,24 @@ class AgendaService
             $newCircularPath = $suratEdaran->store('circulars', 'public');
         }
 
+        $creatorUnitId = $agenda->creatorUnitId();
+        $isOrganizer = $actor->isAdministrator()
+            || (int) $agenda->created_by === (int) $actor->id
+            || ($actor->isAdmin() && $actor->unit_id !== null && $creatorUnitId !== null && (int) $creatorUnitId === (int) $actor->unit_id);
+
         $wasSelectedUsers = $agenda->target_type === 'selected_users';
+        $existingIsAllUnits = $agenda->target_type === 'all_units' || (bool) $agenda->is_all_units;
         $targetType = $validated['target_type'] ?? ($isAllUnits ? 'all_units' : (!empty($validated['user_ids']) ? 'selected_users' : 'selected_units'));
+
+        if (! $actor->isAdministrator() && $existingIsAllUnits) {
+            $targetType = 'all_units';
+        } elseif (! $isOrganizer) {
+            if ($wasSelectedUsers) {
+                $targetType = 'selected_users';
+            } elseif ($agenda->target_type === 'selected_units' || ! $existingIsAllUnits) {
+                $targetType = 'selected_units';
+            }
+        }
         $effectiveIsAllUnits = ($targetType === 'all_units');
 
         try {
@@ -244,6 +266,8 @@ class AgendaService
                     $targetSuratType,
                     $wasDigital,
                     $wasSelectedUsers,
+                    $existingIsAllUnits,
+                    $isOrganizer,
                     $oldCircularPath,
                     $oldCustomLogoPath,
                     $oldUnitIds,
@@ -264,6 +288,8 @@ class AgendaService
                         $targetSuratType,
                         $wasDigital,
                         $wasSelectedUsers,
+                        $existingIsAllUnits,
+                        $isOrganizer,
                         $oldCircularPath,
                         $oldCustomLogoPath,
                         $oldUnitIds,
@@ -347,11 +373,16 @@ class AgendaService
 
                         // Sync participants according to target_type
                         if ($targetType === 'all_units') {
-                            $allUnitIds = Unit::active()->pluck('id')->toArray();
-                            $locked->units()->sync($allUnitIds);
-                            $locked->invitedUsers()->sync([]);
-                            $newUnitIds = collect($allUnitIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
-                            $newUserIds = [];
+                            if (! $isOrganizer && $existingIsAllUnits) {
+                                $newUnitIds = $oldUnitIds;
+                                $newUserIds = $oldUserIds;
+                            } else {
+                                $allUnitIds = Unit::active()->pluck('id')->toArray();
+                                $locked->units()->sync($allUnitIds);
+                                $locked->invitedUsers()->sync([]);
+                                $newUnitIds = collect($allUnitIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
+                                $newUserIds = [];
+                            }
                         } elseif ($targetType === 'selected_users') {
                             $userIds = $validated['user_ids'] ?? [];
                             $locked->invitedUsers()->sync($userIds);
@@ -359,9 +390,13 @@ class AgendaService
                             $newUnitIds = [];
                             $newUserIds = collect($userIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
                         } else {
-                            $unitIds = $validated['unit_ids'] ?? ($validated['units'] ?? []);
-                            $locked->units()->sync($unitIds);
-                            $newUnitIds = collect($unitIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
+                            if (! $isOrganizer) {
+                                $newUnitIds = $oldUnitIds;
+                            } else {
+                                $unitIds = $validated['unit_ids'] ?? ($validated['units'] ?? []);
+                                $locked->units()->sync($unitIds);
+                                $newUnitIds = collect($unitIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
+                            }
                             if ($wasSelectedUsers) {
                                 $locked->invitedUsers()->sync([]);
                                 $newUserIds = [];

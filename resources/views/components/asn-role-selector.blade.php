@@ -430,7 +430,8 @@
                 const params = new URLSearchParams();
                 params.set('only_selected', '1');
                 missingIds.forEach(id => params.append('selected_ids[]', id));
-                const res = await fetch(candidatesUrl + '?' + params.toString(), {
+                const sep = candidatesUrl.includes('?') ? '&' : '?';
+                const res = await fetch(candidatesUrl + sep + params.toString(), {
                     headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
                 });
                 if (!res.ok) return;
@@ -455,7 +456,8 @@
                 if (query) params.set('search', query);
                 params.set('page', String(page));
                 params.set('per_page', '25');
-                const res = await fetch(candidatesUrl + '?' + params.toString(), {
+                const sep = candidatesUrl.includes('?') ? '&' : '?';
+                const res = await fetch(candidatesUrl + sep + params.toString(), {
                     signal: fetchAc.signal,
                     headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
                 });

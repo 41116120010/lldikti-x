@@ -176,8 +176,44 @@
                     $currentTargetType = old('target_type', $defaultTargetType);
                     $selectedUnitIds = old('unit_ids', $agenda->units->pluck('id')->toArray());
                     $selectedUserIds = old('user_ids', $agenda->invitedUsers->pluck('id')->toArray());
+                    $creatorUnitId = $agenda->creatorUnitId();
+                    $isOrganizer = $currentUser->isAdministrator()
+                        || (int) $agenda->created_by === (int) $currentUser->id
+                        || ($currentUser->isAdmin() && $currentUser->unit_id !== null && $creatorUnitId !== null && (int) $creatorUnitId === (int) $currentUser->unit_id);
                 @endphp
 
+                @if(!$currentUser->isAdministrator() && $defaultTargetType === 'all_units')
+                    <input type="hidden" name="target_type" value="all_units">
+                    <div class="p-3.5 bg-emerald-50 border border-emerald-300 rounded-xl flex items-start gap-3">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" class="text-emerald-700 shrink-0 mt-0.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                        <div>
+                            <span class="font-bold text-emerald-950 text-xs block">Terbuka untuk Seluruh Unit Kerja (Pleno / Universal)</span>
+                            <span class="text-[11px] text-emerald-800 font-medium">Sasaran peserta rapat pleno lintas unit ditetapkan oleh Administrator dan dipertahankan saat Anda memperbarui detail pelaksanaan.</span>
+                        </div>
+                    </div>
+                @elseif(!$isOrganizer && $defaultTargetType === 'selected_units')
+                    <input type="hidden" name="target_type" value="selected_units">
+                    @foreach($agenda->units as $targetUnit)
+                        <input type="hidden" name="unit_ids[]" value="{{ $targetUnit->id }}">
+                    @endforeach
+                    <div class="p-3.5 bg-slate-50 border border-slate-300 rounded-xl space-y-2">
+                        <div class="text-xs font-bold text-slate-900">Terbatas untuk Unit Kerja Penyelenggara/Sasaran:</div>
+                        <div class="flex flex-wrap gap-1.5">
+                            @foreach($agenda->units as $targetUnit)
+                                <span class="px-2.5 py-1 bg-white text-slate-900 font-bold text-xs rounded-md border border-slate-300">
+                                    {{ $targetUnit->kode_unit }} — {{ $targetUnit->nama_unit }}
+                                </span>
+                            @endforeach
+                        </div>
+                        <p class="text-[11px] text-slate-600 font-medium">Cakupan unit kerja sasaran ditetapkan oleh penyelenggara dan tetap dipertahankan.</p>
+                    </div>
+                @elseif(!$isOrganizer && $defaultTargetType === 'selected_users')
+                    <input type="hidden" name="target_type" value="selected_users">
+                    <div class="p-3.5 bg-slate-50 border border-slate-300 rounded-xl">
+                        <span class="font-bold text-slate-950 text-xs block">Khusus Pegawai ASN Tertentu</span>
+                        <span class="text-[11px] text-slate-600 font-medium">Anda dapat menambah atau menyesuaikan daftar ASN yang diundang pada rapat ini.</span>
+                    </div>
+                @else
                 <div class="space-y-3">
                     @if($currentUser->isAdministrator())
                         {{-- Opsi 1: Pleno Seluruh Unit (Khusus Administrator) --}}
@@ -280,6 +316,7 @@
                     {{-- Hidden input unit_ids jika Admin Unit memilih selected_units --}}
                     <input type="hidden" id="admin-unit-default-id" name="unit_ids[]" value="{{ $currentUser->unit_id }}" {{ $currentTargetType === 'selected_users' ? 'disabled' : '' }}>
                 @endif
+                @endif
 
                 <!-- 2. Checklist ASN Tertentu (Ditampilkan jika target_type = selected_users) -->
                 <div id="user-selection-wrap" class="{{ $currentTargetType === 'selected_users' ? '' : 'hidden' }} p-4 bg-slate-50 border border-slate-300 rounded-xl space-y-3">
@@ -374,6 +411,7 @@
                         :defaultUser="$agenda->creator ?? $currentUser"
                         :users="$users"
                         :totalUsers="$totalActiveUsers ?? null"
+                        :candidatesUrl="route('admin.agendas.candidates', ['agenda_id' => $agenda->id])"
                         :invitedUserIds="$selectedUserIds"
                     />
 
@@ -387,12 +425,14 @@
                         :defaultUser="$agenda->creator ?? $currentUser"
                         :users="$users"
                         :totalUsers="$totalActiveUsers ?? null"
+                        :candidatesUrl="route('admin.agendas.candidates', ['agenda_id' => $agenda->id])"
                         :invitedUserIds="$selectedUserIds"
                     />
                 </div>
             </div>
 
             <!-- 4. Berkas Surat Edaran Section -->
+            @can('manageCircular', $agenda)
             <div class="space-y-4 pt-4 border-t border-slate-200">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <h3 class="text-sm font-extrabold uppercase tracking-wider text-slate-900">4. Surat Undangan / Edaran Resmi</h3>
@@ -591,6 +631,14 @@
                     </div>
                 </div>
             </div>
+            @else
+            <div class="space-y-2 pt-4 border-t border-slate-200">
+                <h3 class="text-sm font-extrabold uppercase tracking-wider text-slate-900">4. Surat Undangan / Edaran Resmi</h3>
+                <p class="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                    Dokumen surat undangan/edaran hanya dapat diubah oleh Administrator atau Admin Unit penyelenggara.
+                </p>
+            </div>
+            @endcan
 
             <!-- Status Rapat & Action Buttons -->
             <div class="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -623,7 +671,7 @@
                 </div>
 
                 <div class="flex items-center gap-3 w-full sm:w-auto justify-end">
-                    <a href="{{ route('admin.agendas.show', $agenda) }}" class="button secondary text-xs font-bold min-h-[44px] flex items-center justify-center">Batal</a>
+                    <a href="{{ $currentUser->can('view', $agenda) ? route('admin.agendas.show', $agenda) : route('agendas.show', $agenda) }}" class="button secondary text-xs font-bold min-h-[44px] flex items-center justify-center">Batal</a>
                     <button type="submit" class="button flex items-center justify-center gap-2 text-xs font-bold min-h-[44px] cursor-pointer">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
                         <span>Simpan Perubahan</span>
@@ -812,7 +860,7 @@ function updateAsnCount() {
     notifyRoleSelectors();
 }
 
-var asnCandidatesUrl = @json(route('admin.agendas.candidates'));
+var asnCandidatesUrl = @json(route('admin.agendas.candidates', ['agenda_id' => $agenda->id]));
 var asnTotalActiveCount = {{ (int) ($totalActiveUsers ?? $users->count()) }};
 var asnRenderedIds = new Set(Array.from(document.querySelectorAll('.asn-item')).map(el => String(el.getAttribute('data-id') || el.querySelector('.asn-checkbox')?.value || '')));
 var asnSearchQuery = '';
@@ -879,7 +927,8 @@ async function fetchAsnCandidates(query, page) {
         params.set('page', String(page));
         params.set('per_page', '25');
 
-        const res = await fetch(asnCandidatesUrl + '?' + params.toString(), {
+        const sep = asnCandidatesUrl.includes('?') ? '&' : '?';
+        const res = await fetch(asnCandidatesUrl + sep + params.toString(), {
             signal: asnFetchAc.signal,
             headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
         });
