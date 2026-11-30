@@ -267,6 +267,7 @@ class AppointedAdminAuthorisationTest extends TestCase
             'pimpinan_id' => $staffLeader->id,
             'notulis_id' => $staffNotulis->id,
             'status' => 'scheduled',
+            'allow_schedule_overlap' => true,
             'surat_edaran_type' => 'upload',
             'surat_edaran' => \Illuminate\Http\UploadedFile::fake()->create('ilegal.pdf', 50, 'application/pdf'),
         ])->assertRedirect(route('admin.agendas.show', $agenda));
@@ -355,6 +356,189 @@ class AppointedAdminAuthorisationTest extends TestCase
             'pimpinan_id' => $staffLeader->id,
         ])->assertStatus(403);
         $this->actingAs($staffLeader)->get(route('admin.agendas.notulen', $agenda))->assertStatus(403);
+    }
+
+    public function test_api_permissions_expose_can_edit_target_scope_only_to_organizers(): void
+    {
+        $unitHost = Unit::where('kode_unit', 'POKJA-AKM')->firstOrFail();
+        $unitOther = Unit::where('kode_unit', 'POKJA-KLB')->firstOrFail();
+        $staffLeader = User::where('role', 'staff')->where('is_active', true)->firstOrFail();
+
+        $agenda = Agenda::create([
+            'created_by' => $this->hostUnitAdmin->id,
+            'pimpinan_id' => $staffLeader->id,
+            'judul_rapat' => 'Rapat Uji Can Edit Target Scope ' . uniqid(),
+            'slug' => 'uji-scope-' . uniqid(),
+            'jenis_rapat' => 'koordinasi',
+            'tipe_rapat' => 'online',
+            'link_meeting' => 'https://meet.google.com/uji-scope',
+            'waktu_mulai' => now()->addMinutes(5),
+            'waktu_selesai' => now()->addHours(2),
+            'target_type' => 'selected_units',
+            'is_all_units' => false,
+            'status' => 'scheduled',
+        ]);
+        $agenda->units()->sync([$unitHost->id, $unitOther->id]);
+
+        Sanctum::actingAs($this->superadmin);
+        $this->getJson("/api/v1/agendas/{$agenda->id}")
+            ->assertOk()
+            ->assertJsonPath('data.permissions.can_edit_target_scope', true);
+
+        Sanctum::actingAs($this->hostUnitAdmin);
+        $this->getJson("/api/v1/agendas/{$agenda->id}")
+            ->assertOk()
+            ->assertJsonPath('data.permissions.can_edit_target_scope', true);
+
+        Sanctum::actingAs($staffLeader);
+        $this->getJson("/api/v1/agendas/{$agenda->id}")
+            ->assertOk()
+            ->assertJsonPath('data.permissions.can_update', true)
+            ->assertJsonPath('data.permissions.can_edit_target_scope', false);
+
+        // Cross-unit appointed admin leader also gets can_edit_target_scope = false
+        $agenda->update(['pimpinan_id' => $this->otherUnitAdmin->id]);
+        Sanctum::actingAs($this->otherUnitAdmin);
+        $this->getJson("/api/v1/agendas/{$agenda->id}")
+            ->assertOk()
+            ->assertJsonPath('data.permissions.can_update', true)
+            ->assertJsonPath('data.permissions.can_edit_target_scope', false);
+    }
+
+    public function test_non_organizer_appointed_leader_partial_api_put_preserves_scope_invited_users_and_roles_across_all_target_modes(): void
+    {
+        $unitA = Unit::where('kode_unit', 'POKJA-AKM')->firstOrFail();
+        $unitB = Unit::where('kode_unit', 'POKJA-KLB')->firstOrFail();
+        $staffUsers = User::where('role', 'staff')->where('is_active', true)->take(3)->get();
+        $staffLeader = $staffUsers[0];
+        $staffNotulis = $staffUsers[1];
+        $invitedStaff = $staffUsers[2];
+
+        $modes = [
+            'all_units' => [
+                'leader' => $staffLeader,
+                'target_type' => 'all_units',
+                'is_all_units' => true,
+                'units' => [$unitA->id, $unitB->id],
+                'users' => [],
+            ],
+            'selected_units' => [
+                'leader' => $this->otherUnitAdmin,
+                'target_type' => 'selected_units',
+                'is_all_units' => false,
+                'units' => [$unitA->id],
+                'users' => [],
+            ],
+            'selected_users' => [
+                'leader' => $staffLeader,
+                'target_type' => 'selected_users',
+                'is_all_units' => false,
+                'units' => [],
+                'users' => [$invitedStaff->id, $staffNotulis->id],
+            ],
+        ];
+
+        $dayOffset = 1;
+        foreach ($modes as $mode => $cfg) {
+            $start = now()->addDays($dayOffset++)->setTime(9, 0);
+            $agenda = Agenda::create([
+                'created_by' => $this->superadmin->id,
+                'pimpinan_id' => $cfg['leader']->id,
+                'notulis_id' => $staffNotulis->id,
+                'judul_rapat' => "Rapat Partial PUT {$mode} " . uniqid(),
+                'slug' => "partial-put-{$mode}-" . uniqid(),
+                'jenis_rapat' => 'koordinasi',
+                'tipe_rapat' => 'online',
+                'link_meeting' => "https://meet.google.com/partial-{$mode}",
+                'waktu_mulai' => $start,
+                'waktu_selesai' => $start->copy()->addHours(2),
+                'target_type' => $cfg['target_type'],
+                'is_all_units' => $cfg['is_all_units'],
+                'status' => 'scheduled',
+            ]);
+            if ($cfg['units'] !== []) {
+                $agenda->units()->sync($cfg['units']);
+            }
+            if ($cfg['users'] !== []) {
+                $agenda->invitedUsers()->sync($cfg['users']);
+            }
+
+            $newTitle = "Rapat Partial PUT {$mode} Revisi " . uniqid();
+
+            Sanctum::actingAs($cfg['leader']);
+            $this->putJson("/api/v1/agendas/{$agenda->id}", [
+                'judul_rapat' => $newTitle,
+                'jenis_rapat' => 'koordinasi',
+                'tipe_rapat' => 'online',
+                'link_meeting' => "https://meet.google.com/partial-{$mode}-rev",
+                'waktu_mulai' => $agenda->waktu_mulai->format('Y-m-d\TH:i'),
+                'waktu_selesai' => $agenda->waktu_selesai->format('Y-m-d\TH:i'),
+            ])
+                ->assertOk()
+                ->assertJsonPath('data.judul_rapat', $newTitle)
+                ->assertJsonPath('data.target_type', $cfg['target_type'])
+                ->assertJsonPath('data.is_all_units', $cfg['is_all_units'])
+                ->assertJsonPath('data.pimpinan.id', $cfg['leader']->id)
+                ->assertJsonPath('data.notulis.id', $staffNotulis->id);
+
+            $agenda->refresh();
+            $this->assertSame($cfg['target_type'], $agenda->target_type);
+            $this->assertSame($cfg['is_all_units'], (bool) $agenda->is_all_units);
+            $this->assertSame((int) $cfg['leader']->id, (int) $agenda->pimpinan_id);
+            $this->assertSame((int) $staffNotulis->id, (int) $agenda->notulis_id);
+
+            if ($mode === 'selected_units') {
+                $this->assertEqualsCanonicalizing($cfg['units'], $agenda->units()->pluck('units.id')->all());
+            } elseif ($mode === 'selected_users') {
+                $this->assertEqualsCanonicalizing($cfg['users'], $agenda->invitedUsers()->pluck('users.id')->all());
+            }
+        }
+    }
+
+    public function test_participant_unit_admin_cannot_delete_selected_units_agenda_on_web_or_api(): void
+    {
+        $unitHost = Unit::where('kode_unit', 'POKJA-AKM')->firstOrFail();
+        $unitParticipant = Unit::where('kode_unit', 'POKJA-KLB')->firstOrFail();
+
+        $agenda = Agenda::create([
+            'created_by' => $this->hostUnitAdmin->id,
+            'judul_rapat' => 'Rapat Unit Partisipan ReadOnly ' . uniqid(),
+            'slug' => 'participant-readonly-' . uniqid(),
+            'jenis_rapat' => 'koordinasi',
+            'tipe_rapat' => 'online',
+            'link_meeting' => 'https://meet.google.com/participant-readonly',
+            'waktu_mulai' => now()->addHours(2),
+            'waktu_selesai' => now()->addHours(4),
+            'target_type' => 'selected_units',
+            'is_all_units' => false,
+            'status' => 'scheduled',
+        ]);
+        $agenda->units()->sync([$unitHost->id, $unitParticipant->id]);
+
+        $this->assertTrue($this->otherUnitAdmin->can('view', $agenda));
+        $this->assertFalse($this->otherUnitAdmin->can('delete', $agenda));
+
+        $this->actingAs($this->otherUnitAdmin)
+            ->get(route('admin.agendas.show', $agenda))
+            ->assertOk()
+            ->assertSee('Mode Pemantauan (Unit Partisipan)')
+            ->assertDontSee('Hapus Agenda');
+
+        $this->actingAs($this->otherUnitAdmin)
+            ->delete(route('admin.agendas.destroy', $agenda))
+            ->assertStatus(403);
+
+        Sanctum::actingAs($this->otherUnitAdmin);
+        $this->getJson("/api/v1/agendas/{$agenda->id}")
+            ->assertOk()
+            ->assertJsonPath('data.permissions.can_view_admin', true)
+            ->assertJsonPath('data.permissions.can_delete', false)
+            ->assertJsonPath('data.permissions.can_edit_target_scope', false);
+
+        $this->deleteJson("/api/v1/agendas/{$agenda->id}")
+            ->assertStatus(403);
+
+        $this->assertDatabaseHas('agendas', ['id' => $agenda->id]);
     }
 
     /**

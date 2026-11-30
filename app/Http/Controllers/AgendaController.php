@@ -412,7 +412,7 @@ class AgendaController extends Controller
                 agenda: $agenda,
                 actor: Auth::user(),
                 validated: $validated,
-                isAllUnits: $request->boolean('is_all_units', true),
+                isAllUnits: $request->boolean('is_all_units', (bool) $agenda->is_all_units),
                 suratEdaran: $request->file('surat_edaran'),
             );
 

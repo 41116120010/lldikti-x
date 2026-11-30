@@ -176,10 +176,7 @@
                     $currentTargetType = old('target_type', $defaultTargetType);
                     $selectedUnitIds = old('unit_ids', $agenda->units->pluck('id')->toArray());
                     $selectedUserIds = old('user_ids', $agenda->invitedUsers->pluck('id')->toArray());
-                    $creatorUnitId = $agenda->creatorUnitId();
-                    $isOrganizer = $currentUser->isAdministrator()
-                        || (int) $agenda->created_by === (int) $currentUser->id
-                        || ($currentUser->isAdmin() && $currentUser->unit_id !== null && $creatorUnitId !== null && (int) $creatorUnitId === (int) $currentUser->unit_id);
+                    $isOrganizer = $agenda->isOrganizer($currentUser);
                 @endphp
 
                 @if(!$currentUser->isAdministrator() && $defaultTargetType === 'all_units')

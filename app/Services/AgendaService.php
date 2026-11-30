@@ -231,10 +231,7 @@ class AgendaService
             $newCircularPath = $suratEdaran->store('circulars', 'public');
         }
 
-        $creatorUnitId = $agenda->creatorUnitId();
-        $isOrganizer = $actor->isAdministrator()
-            || (int) $agenda->created_by === (int) $actor->id
-            || ($actor->isAdmin() && $actor->unit_id !== null && $creatorUnitId !== null && (int) $creatorUnitId === (int) $actor->unit_id);
+        $isOrganizer = $agenda->isOrganizer($actor);
 
         $wasSelectedUsers = $agenda->target_type === 'selected_users';
         $existingIsAllUnits = $agenda->target_type === 'all_units' || (bool) $agenda->is_all_units;
@@ -320,8 +317,8 @@ class AgendaService
                         $waktuSelesai = !empty($validated['waktu_selesai']) ? $validated['waktu_selesai'] : null;
 
                         $updateData = [
-                            'pimpinan_id' => $validated['pimpinan_id'] ?? null,
-                            'notulis_id' => $validated['notulis_id'] ?? null,
+                            'pimpinan_id' => array_key_exists('pimpinan_id', $validated) ? $validated['pimpinan_id'] : $locked->pimpinan_id,
+                            'notulis_id' => array_key_exists('notulis_id', $validated) ? $validated['notulis_id'] : $locked->notulis_id,
                             'judul_rapat' => $validated['judul_rapat'],
                             'jenis_rapat' => $validated['jenis_rapat'],
                             'tipe_rapat' => $validated['tipe_rapat'],
@@ -384,11 +381,17 @@ class AgendaService
                                 $newUserIds = [];
                             }
                         } elseif ($targetType === 'selected_users') {
-                            $userIds = $validated['user_ids'] ?? [];
-                            $locked->invitedUsers()->sync($userIds);
-                            $locked->units()->sync([]);
-                            $newUnitIds = [];
-                            $newUserIds = collect($userIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
+                            if (array_key_exists('user_ids', $validated)) {
+                                $userIds = $validated['user_ids'] ?? [];
+                                $locked->invitedUsers()->sync($userIds);
+                                $locked->units()->sync([]);
+                                $newUnitIds = [];
+                                $newUserIds = collect($userIds)->map(fn ($id) => (int) $id)->sort()->values()->all();
+                            } else {
+                                $locked->units()->sync([]);
+                                $newUnitIds = [];
+                                $newUserIds = $oldUserIds;
+                            }
                         } else {
                             if (! $isOrganizer) {
                                 $newUnitIds = $oldUnitIds;

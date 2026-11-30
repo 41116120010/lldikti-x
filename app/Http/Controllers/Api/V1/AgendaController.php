@@ -219,7 +219,7 @@ class AgendaController extends Controller
                 agenda: $agenda,
                 actor: $request->user(),
                 validated: $request->validated(),
-                isAllUnits: $request->boolean('is_all_units', true),
+                isAllUnits: $request->boolean('is_all_units', (bool) $agenda->is_all_units),
                 suratEdaran: $request->file('surat_edaran')
             );
         } catch (\DomainException $e) {
@@ -472,7 +472,7 @@ class AgendaController extends Controller
      */
     public function updateRoles(UpdateRolesRequest $request, Agenda $agenda, AgendaService $agendaService): JsonResponse
     {
-        Gate::authorize('manageStatus', $agenda);
+        Gate::authorize('update', $agenda);
 
         $agendaService->updateRoles($agenda, $request->roles());
         $userId = $request->user()?->id;

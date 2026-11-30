@@ -94,8 +94,18 @@ class UpdateAgendaRequest extends FormRequest
             }
         }
 
-        // Resolve target_type and is_all_units seamlessly
-        if ($this->has('target_type')) {
+        // Resolve target_type and is_all_units seamlessly, preserving scope on partial/non-organizer updates
+        $agenda = $this->route('agenda');
+        $user = $this->user();
+        $isOrganizer = $agenda instanceof Agenda && $user !== null && $agenda->isOrganizer($user);
+
+        if ($agenda instanceof Agenda && $user !== null && (! $isOrganizer || (! $this->has('target_type') && ! $this->has('is_all_units')))) {
+            $existingTargetType = $agenda->target_type ?? ($agenda->is_all_units ? 'all_units' : 'selected_units');
+            $this->merge([
+                'target_type' => $existingTargetType,
+                'is_all_units' => ($existingTargetType === 'all_units') || (bool) $agenda->is_all_units,
+            ]);
+        } elseif ($this->has('target_type')) {
             $targetType = (string) $this->input('target_type');
             $this->merge([
                 'is_all_units' => ($targetType === 'all_units'),
@@ -108,6 +118,26 @@ class UpdateAgendaRequest extends FormRequest
                 $this->merge(['target_type' => 'selected_users']);
             } else {
                 $this->merge(['target_type' => 'selected_units']);
+            }
+        }
+
+        if ($agenda instanceof Agenda && $user !== null) {
+            $resolvedTargetType = (string) $this->input('target_type');
+
+            if ($resolvedTargetType === 'selected_units' && (! $isOrganizer || ! $this->has('unit_ids'))) {
+                $existingUnitIds = $agenda->relationLoaded('units')
+                    ? $agenda->units->pluck('id')->all()
+                    : $agenda->units()->pluck('units.id')->all();
+
+                $this->merge(['unit_ids' => $existingUnitIds]);
+            }
+
+            if ($resolvedTargetType === 'selected_users' && ! $this->has('user_ids')) {
+                $existingUserIds = $agenda->relationLoaded('invitedUsers')
+                    ? $agenda->invitedUsers->pluck('id')->all()
+                    : $agenda->invitedUsers()->pluck('users.id')->all();
+
+                $this->merge(['user_ids' => $existingUserIds]);
             }
         }
     }

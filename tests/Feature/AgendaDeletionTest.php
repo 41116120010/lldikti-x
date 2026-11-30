@@ -9,6 +9,7 @@ use App\Models\Unit;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class AgendaDeletionTest extends TestCase
@@ -121,7 +122,7 @@ class AgendaDeletionTest extends TestCase
         $unitA->delete();
     }
 
-    public function test_unit_admin_can_delete_assigned_non_universal_agenda_for_their_unit(): void
+    public function test_participant_unit_admin_cannot_delete_assigned_non_universal_agenda_for_their_unit(): void
     {
         $superadmin = User::where('role', 'administrator')->first();
         $unitA = Unit::create(['nama_unit' => 'Unit Kerja C', 'kode_unit' => 'UKC']);
@@ -136,7 +137,7 @@ class AgendaDeletionTest extends TestCase
             'is_active' => true,
         ]);
 
-        // Agenda non-universal yang dibuat khusus ditujukan untuk Unit C
+        // Agenda non-universal yang dibuat oleh Superadmin untuk Unit C (Admin C hanya partisipan, bukan penyelenggara)
         $agenda = Agenda::create([
             'judul_rapat' => 'Rapat Terbatas Khusus Unit C',
             'tanggal_rapat' => now()->toDateString(),
@@ -145,18 +146,26 @@ class AgendaDeletionTest extends TestCase
             'lokasi_ruang' => 'Ruang UKC',
             'status' => 'scheduled',
             'created_by' => $superadmin->id,
+            'target_type' => 'selected_units',
             'is_all_units' => false,
         ]);
         $agenda->units()->sync([$unitA->id]);
 
-        $response = $this->actingAs($adminC)->delete("/admin/agendas/{$agenda->id}");
+        try {
+            $this->actingAs($adminC)
+                ->delete("/admin/agendas/{$agenda->id}")
+                ->assertStatus(403);
 
-        $response->assertRedirect('/admin/agendas');
-        $response->assertSessionHas('success');
-        $this->assertDatabaseMissing('agendas', ['id' => $agenda->id]);
+            Sanctum::actingAs($adminC);
+            $this->deleteJson("/api/v1/agendas/{$agenda->id}")
+                ->assertStatus(403);
 
-        $adminC->delete();
-        $unitA->delete();
+            $this->assertDatabaseHas('agendas', ['id' => $agenda->id]);
+        } finally {
+            $agenda->delete();
+            $adminC->delete();
+            $unitA->delete();
+        }
     }
 
     public function test_foreign_unit_admin_cannot_delete_agenda_of_another_unit(): void

@@ -112,64 +112,21 @@ class AgendaPolicy
      */
     public function update(User $user, Agenda $agenda): bool
     {
-        if ($user->isAdministrator()) {
+        if ($agenda->isOrganizer($user)) {
             return true;
         }
 
         // Pemimpin rapat yang ditunjuk (baik admin unit maupun staf) berhak mengelola rapat saat terjadwal / berlangsung
-        if ($this->isActiveAppointedLeader($user, $agenda)) {
-            return true;
-        }
-
-        if ($user->isAdmin()) {
-            // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama
-            if ((int) $agenda->created_by === (int) $user->id || ($user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->isActiveAppointedLeader($user, $agenda);
     }
 
     /**
      * Determine whether the user can delete the agenda.
-     * Hak tertinggi: Administrator (semua unit).
-     * Terbatas: Admin Unit yang berkaitan (pembuat, rekan se-unit penyelenggara, atau unit sasaran non-universal).
+     * Hak eksklusif penyelenggara (Administrator, pembuat agenda, atau Admin Unit penyelenggara).
      */
     public function delete(User $user, Agenda $agenda): bool
     {
-        // 1. Administrator memiliki hak tertinggi untuk menghapus agenda di semua unit
-        if ($user->isAdministrator()) {
-            return true;
-        }
-
-        // 2. Admin Unit hanya dapat menghapus agenda yang berkaitan dengan unit kerjanya
-        if ($user->isAdmin()) {
-            // Pembuat langsung agenda
-            if ((int) $agenda->created_by === (int) $user->id) {
-                return true;
-            }
-
-            if ($user->unit_id !== null) {
-                // Unit penyelenggara sama dengan unit kerja admin
-                if (($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id) {
-                    return true;
-                }
-
-                // Agenda rapat khusus non-universal yang ditujukan untuk unit kerja admin
-                if (! $agenda->is_all_units) {
-                    $hasUnit = $agenda->relationLoaded('units')
-                        ? $agenda->units->contains('id', (int) $user->unit_id)
-                        : $agenda->units()->where('units.id', (int) $user->unit_id)->exists();
-
-                    if ($hasUnit) {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        return false;
+        return $agenda->isOrganizer($user);
     }
 
     /**
@@ -177,23 +134,12 @@ class AgendaPolicy
      */
     public function manageStatus(User $user, Agenda $agenda): bool
     {
-        if ($user->isAdministrator()) {
+        if ($agenda->isOrganizer($user)) {
             return true;
         }
 
         // Pemimpin rapat yang ditunjuk (baik admin unit maupun staf) berhak memulai/mengubah status rapat saat terjadwal / berlangsung
-        if ($this->isActiveAppointedLeader($user, $agenda)) {
-            return true;
-        }
-
-        if ($user->isAdmin()) {
-            // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama
-            if ((int) $agenda->created_by === (int) $user->id || ($user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->isActiveAppointedLeader($user, $agenda);
     }
 
     /**
@@ -206,26 +152,13 @@ class AgendaPolicy
             return false;
         }
 
-        if ($user->isAdministrator()) {
-            return true;
-        }
-
-        // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama selalu berhak mengelola notulensi
-        if ((int) $agenda->created_by === (int) $user->id) {
-            return true;
-        }
-
-        if ($user->isAdmin() && $user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id) {
+        if ($agenda->isOrganizer($user)) {
             return true;
         }
 
         // Petugas yang ditunjuk (pimpinan atau notulis, baik admin unit maupun staf)
         // hanya berhak mengelola notulensi dan dokumentasi khusus saat rapat berlangsung (ongoing)
-        if ($this->isAppointedDuringSession($user, $agenda)) {
-            return true;
-        }
-
-        return false;
+        return $this->isAppointedDuringSession($user, $agenda);
     }
 
     /**
@@ -238,20 +171,7 @@ class AgendaPolicy
             return false;
         }
 
-        if ($user->isAdministrator()) {
-            return true;
-        }
-
-        // Pembuat agenda atau rekan admin dari unit penyelenggara yang sama selalu berhak mengelola surat
-        if ((int) $agenda->created_by === (int) $user->id) {
-            return true;
-        }
-
-        if ($user->isAdmin() && $user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id) {
-            return true;
-        }
-
-        return false;
+        return $agenda->isOrganizer($user);
     }
 
     /**
@@ -267,25 +187,11 @@ class AgendaPolicy
             return false;
         }
 
-        if ($user->isAdministrator()) {
+        if ($agenda->isOrganizer($user)) {
             return true;
         }
 
-        if ($agenda->pimpinan_id !== null && (int) $agenda->pimpinan_id === (int) $user->id) {
-            return true;
-        }
-
-        if ($user->isAdmin()) {
-            if ((int) $agenda->created_by === (int) $user->id) {
-                return true;
-            }
-
-            if ($user->unit_id !== null && ($creatorUnitId = $agenda->creatorUnitId()) !== null && (int) $creatorUnitId === (int) $user->unit_id) {
-                return true;
-            }
-        }
-
-        return false;
+        return $agenda->pimpinan_id !== null && (int) $agenda->pimpinan_id === (int) $user->id;
     }
 
     /**

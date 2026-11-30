@@ -365,6 +365,29 @@ class Agenda extends Model
     }
 
     /**
+     * Determine whether the given user is a primary organizer of this agenda
+     * (Administrator, agenda creator, or Admin Unit belonging to the creator's unit).
+     */
+    public function isOrganizer(User $user): bool
+    {
+        if ($user->isAdministrator()) {
+            return true;
+        }
+
+        if ((int) $this->created_by === (int) $user->getKey()) {
+            return true;
+        }
+
+        if ($user->isAdmin() && $user->unit_id !== null) {
+            $creatorUnitId = $this->creatorUnitId();
+
+            return $creatorUnitId !== null && (int) $creatorUnitId === (int) $user->unit_id;
+        }
+
+        return false;
+    }
+
+    /**
      * Check if a specific user is eligible to attend this agenda.
      */
     public function isUserEligible(User $user): bool

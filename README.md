@@ -41,7 +41,7 @@ Aplikasi dapat dijalankan dengan atau tanpa Redis melalui pengaturan `.env`:
 
 ## 3. Skema & Relasi Database Inti
 
-Seluruh tabel relasional dipelihara melalui 25 berkas migrasi di `database/migrations/` (mendukung PostgreSQL 15+, MySQL 8.0+/MariaDB 10.11+, serta SQLite untuk uji lokal).
+Seluruh tabel relasional dipelihara melalui 27 berkas migrasi di `database/migrations/` (mendukung PostgreSQL 15+, MySQL 8.0+/MariaDB 10.11+, serta SQLite untuk uji lokal).
 
 ```mermaid
 erDiagram
@@ -75,20 +75,24 @@ erDiagram
 
 ## 4. Matriks Hak Akses (3 Peran & Delegasi Rapat)
 
-SIPERAPAT membagi otorisasi ke dalam 3 level peran (`administrator`, `admin`, `staff`) ditambah delegasi tugas rapat (`pimpinan_id` dan `notulis_id`):
+SIPERAPAT membagi otorisasi ke dalam 3 level peran (`administrator`, `admin`, `staff`), dengan pemisahan tegas antara **Penyelenggara** (`Agenda::isOrganizer`: Administrator, pembuat agenda, atau rekan Admin Unit dari unit penyelenggara) vs **Admin Unit Partisipan (*read-only* penuh)**, ditambah delegasi tugas rapat (`pimpinan_id` dan `notulis_id`):
 
-| Kemampuan / Modul | Administrator | Admin Unit (`admin`) | Staff (`staff`) |
-|---|---|---|---|
-| **Kelola Master Unit Kerja** | Penuh (CRUD + toggle status) | Lihat unit sendiri | Tidak tersedia |
-| **Kelola Pengguna ASN** | Penuh seluruh unit | Unit sendiri (tidak bisa ubah/hapus Administrator) | Hanya sunting profil sendiri |
-| **Buat / Edit / Hapus Agenda** | Semua unit | Unit penyelenggara / dibuat sendiri; edit delegasi Pimpinan/Notulis saat `ongoing` | Tidak tersedia |
-| **Tambah Peserta ASN Ad-Hoc** | Semua agenda `scheduled` / `ongoing` | Agenda pembuat / unit penyelenggara saat `scheduled` / `ongoing` | Khusus **Pimpinan (`pimpinan_id`)** pada rapat `scheduled` / `ongoing` |
-| **Ubah Status Rapat** | Semua agenda | Agenda unit penyelenggara / dibuat sendiri, atau saat bertugas di `ongoing` | Tidak tersedia |
-| **Kelola Notulensi & Foto Dokumentasi** | Semua agenda (kecuali `cancelled`) | Pembuat / Admin Unit penyelenggara; jika ditunjuk Pimpinan/Notulis khusus saat `ongoing` | Khusus **Pimpinan (`pimpinan_id`)** atau **Notulis (`notulis_id`)** saat rapat `ongoing` |
-| **Isi Presensi Rapat** | Semua agenda `ongoing` | Agenda yang menjadi sasarannya | Agenda yang menjadi sasarannya |
-| **Lihat Swafoto & TTD Peserta Lain** | Semua agenda | Agenda terkait (pembuat, unit penyelenggara, unit peserta, sasaran, atau `all_units`) | Hanya milik sendiri, **kecuali bila ditunjuk sebagai Pimpinan Rapat (`pimpinan_id`)** |
-| **Rekap Laporan & Ekspor (PDF/DOCX/CSV)** | Seluruh instansi | Terlingkup unit sendiri / agenda yang dapat diakses | Tidak tersedia |
-| **Log Aktivitas Sistem (Audit Trail)** | Seluruh pengguna (`activity-logs`) | Log aktivitas pribadi saja | Log aktivitas pribadi saja |
+| Kemampuan / Modul | Administrator | Admin Unit Penyelenggara (`admin`) | Admin Unit Partisipan (`admin`, bukan penyelenggara) | Staff (`staff`) |
+|---|---|---|---|---|
+| **Kelola Master Unit Kerja** | Penuh (CRUD + toggle status) | Lihat unit sendiri | Lihat unit sendiri | Tidak tersedia (`403` pada `/api/v1/units`) |
+| **Kelola Pengguna ASN** | Penuh seluruh unit | Unit sendiri (dilarang ubah peran/unit/status sendiri maupun Administrator) | Unit sendiri (dilarang ubah peran/unit/status sendiri maupun Administrator) | Hanya sunting profil sendiri |
+| **Akses Detail Pengelolaan (`/admin/agendas/{id}`)** | Semua agenda (`AgendaPolicy::view`) | Agenda yang diselenggarakan (`AgendaPolicy::view`) | Agenda yang mengundang unitnya / `all_units` (*read-only*, `AgendaPolicy::view`) | Hanya jika ditunjuk sebagai **Pimpinan (`pimpinan_id`)** atau **Notulis (`notulis_id`)** (`AgendaPolicy::view`); peserta biasa dialihkan ke tampilan peserta (`/agendas/{id}`) |
+| **Buat Agenda Baru** | Semua unit | Ya | Ya (sebagai penyelenggara rapat barunya) | Tidak tersedia |
+| **Edit Detail & Peran (`update`, `roles`)** | Semua unit | Agenda penyelenggara (termasuk ubah sasaran unit) | Hanya jika ditunjuk sebagai **Pimpinan (`pimpinan_id`)** saat `scheduled` / `ongoing` (sasaran unit terkunci) | Khusus **Pimpinan (`pimpinan_id`)** saat `scheduled` / `ongoing` (sasaran unit terkunci) |
+| **Hapus Agenda (`delete`)** | Semua unit | Khusus Penyelenggara (`$agenda->isOrganizer`) | Tidak tersedia (*read-only* penuh, ditolak `403`) | Tidak tersedia |
+| **Kelola Surat Edaran (`manageCircular`)** | Semua agenda (kecuali `cancelled`) | Khusus Penyelenggara (kecuali `cancelled`) | Tidak tersedia | Tidak tersedia |
+| **Tambah Peserta ASN Ad-Hoc (`manageParticipants`)** | Semua agenda `scheduled` / `ongoing` | Agenda penyelenggara saat `scheduled` / `ongoing` | Hanya jika ditunjuk sebagai **Pimpinan (`pimpinan_id`)** saat `scheduled` / `ongoing` | Khusus **Pimpinan (`pimpinan_id`)** saat `scheduled` / `ongoing` |
+| **Ubah Status Rapat (`manageStatus`)** | Semua agenda | Agenda penyelenggara | Hanya jika ditunjuk sebagai **Pimpinan (`pimpinan_id`)** saat `scheduled` / `ongoing` | Khusus **Pimpinan (`pimpinan_id`)** saat `scheduled` / `ongoing` |
+| **Kelola Notulensi & Foto Dokumentasi (`manageMinutes`)** | Semua agenda (kecuali `cancelled`) | Agenda penyelenggara (kecuali `cancelled`) | Hanya jika ditunjuk sebagai **Pimpinan** atau **Notulis** saat `ongoing` | Khusus **Pimpinan (`pimpinan_id`)** atau **Notulis (`notulis_id`)** saat `ongoing` |
+| **Isi Presensi Rapat** | Semua agenda `ongoing` yang memenuhi syarat | Agenda `ongoing` yang menjadi sasarannya / ditugaskan | Agenda `ongoing` yang menjadi sasarannya / ditugaskan | Agenda `ongoing` yang menjadi sasarannya / ditugaskan |
+| **Lihat Swafoto & TTD Peserta Lain** | Semua agenda | Agenda penyelenggara | Agenda yang mengundang unitnya (`selected_units`) atau `all_units` (ditolak bila unit tak diundang pada `selected_users`) | Hanya milik sendiri, **kecuali bila ditunjuk sebagai Pimpinan Rapat (`pimpinan_id`)** |
+| **Rekap Laporan & Ekspor (PDF/DOCX/CSV)** | Seluruh instansi | Rekap unit & ekspor agenda yang dapat diakses | Rekap unit & ekspor agenda yang dapat diakses (*read-only*) | Ekspor PDF/DOCX/CSV agenda **khusus bila ditunjuk sebagai Pimpinan (`pimpinan_id`) atau Notulis (`notulis_id`)** |
+| **Log Aktivitas Sistem (Audit Trail)** | Seluruh pengguna (`activity-logs`) | Log aktivitas pribadi saja | Log aktivitas pribadi saja | Log aktivitas pribadi saja |
 
 ---
 

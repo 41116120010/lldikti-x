@@ -38,16 +38,16 @@ Dokumen ini menjadi rujukan kontrak komunikasi *stateless* antara backend **Lara
 ### 1.3. Autentikasi Sanctum & Kebijakan Privasi Media Biometrik
 * **Masa Aktif Token:** `config('sanctum.expiration')` disetel bawaan **43.200 menit (30 hari)**.
 * **Pencabutan Token:** Pergantian/reset kata sandi, deaktivasi akun, maupun penghapusan akun mencabut seluruh token aktif pengguna (`$user->tokens()->delete()`). Khusus `PUT /profile/password` (dan alias `PUT /auth/password`), respons menyertakan token baru agar sesi perangkat aktif tetap berjalan.
-* **Otorisasi & Streaming Media Biometrik:** Swafoto dan tanda tangan digital disimpan pada disk privat `local` dan disajikan hanya melalui `/api/v1/attendances/{attendance}/selfie` dan `/signature` dengan pengecekan `AttendancePolicy::view`:
-  * **Diizinkan (`can_view_biometrics: true`):** Pemilik presensi sendiri, **Administrator**, **Pimpinan Rapat tertunjuk (`pimpinan_id`)**, serta **Admin Unit** terkait (pembuat agenda, unit penyelenggara, unit peserta, atau rapat seluruh unit).
-  * **Ditolak (`can_view_biometrics: false`):** Staf lain (termasuk notulis ber-role `staff` yang bukan pimpinan maupun pemilik rekaman). Pada `AttendanceResource`, field `selfie_url` dan `signature_url` dikembalikan sebagai `null` disertai flag `has_selfie` dan `has_signature` agar klien dapat menampilkan indikator privasi tanpa memicu request `403`.
+* **Otorisasi & Streaming Media Biometrik:** Swafoto dan tanda tangan digital disimpan pada disk privat `local` (`storage/app/private`) dan disajikan hanya melalui `/api/v1/attendances/{attendance}/selfie` dan `/signature` dengan pengecekan `AttendancePolicy::view`:
+  * **Diizinkan (`can_view_biometrics: true`):** Pemilik presensi sendiri, **Administrator**, **Pimpinan Rapat tertunjuk (`pimpinan_id`)**, serta **Admin Unit** yang berwenang (pembuat agenda, unit penyelenggara, unit peserta yang diundang pada `selected_units`, atau rapat `all_units`).
+  * **Ditolak (`can_view_biometrics: false`):** Staf lain (termasuk notulis ber-role `staff` yang bukan pimpinan maupun pemilik rekaman) serta Admin Unit yang unitnya tidak diundang pada rapat `selected_users`. Pada `AttendanceResource`, field `selfie_url` dan `signature_url` dikembalikan sebagai `null` disertai flag `has_selfie` dan `has_signature` agar klien dapat menampilkan indikator privasi tanpa memicu request `403`.
 
 ### 1.4. Rate Limiting (`AppServiceProvider` & Route Middleware)
 
 | Limiter | Batas | Kunci Pembatasan | Endpoint Terdampak |
 |---|---|---|---|
-| `login` | 5 req/menit | IP | `POST /auth/login` |
-| `throttle:5,1` | 5 req/menit | IP | `POST /auth/forgot-password` |
+| `login` | 5 req/menit (per `identifier\|IP`) & 45 req/menit (per IP) | `identifier\|IP` & IP | `POST /auth/login` |
+| `forgot-password` | 5 req/menit (per `identifier\|IP`) & 30 req/menit (per IP) | `identifier\|IP` & IP | `POST /auth/forgot-password` |
 | `throttle:10,1` | 10 req/menit | IP | `POST /auth/reset-password` |
 | `api` | 60 req/menit | `user_id` atau IP | Seluruh grup `auth:sanctum` |
 | `password` | 5 req/menit | `user_id` atau IP | `PUT /profile/password`, `PUT /auth/password` |
@@ -85,22 +85,41 @@ Seluruh path berikut relatif terhadap prefix `/api/v1`.
 
 | Method | Path | Akses | Deskripsi & Parameter / Payload |
 |---|---|---|---|
-| `GET` | `/agendas` | Sanctum | Daftar agenda sesuai `visibleTo($user)` (`page`, `per_page` max 50, `status`, `tipe_rapat`, `unit_id`, `search`). |
+| `GET` | `/agendas` | Sanctum | Daftar agenda sesuai `accessibleTo($user)` (`page`, `per_page` max 50, `status`, `tipe_rapat`, `unit_id`, `search`). Payload daftar bersifat ringan (menyertakan `has_notulensi`; isi `notulensi_html`/`kesimpulan_html` hanya dikembalikan pada endpoint detail). |
 | `POST` | `/agendas` | `administrator`, `admin` | Buat agenda baru (JSON atau multipart jika disertai berkas `surat_edaran` PDF/gambar maks. 5 MB). Mendukung `waktu_selesai` bernilai `null` untuk mode **"Hingga Selesai"**, `target_type` (`all_units`, `selected_units`, `selected_users`), `unit_ids[]`, `user_ids[]`, `pimpinan_id`, `notulis_id`, `surat_edaran_type` (`upload`/`digital`), serta opsional `allow_schedule_overlap` (boolean untuk mengizinkan jadwal paralel unit/personel; bentrok ruangan fisik dan waktu lampau tetap diblokir). |
-| `GET` | `/agendas/{agenda}` | Policy `view` / `viewStaff` | Detail lengkap agenda termasuk relasi peserta, notulensi tersanitasi, dokumentasi, dan objek `permissions` (termasuk `can_manage_participants`). |
-| `PUT` / `POST` | `/agendas/{agenda}` | Policy `update` | Pembaruan agenda (gunakan `POST` + `_method=PUT` untuk unggahan multipart; mendukung `allow_schedule_overlap`). |
-| `DELETE` | `/agendas/{agenda}` | Policy `delete` | Hapus agenda beserta lampirannya. |
-| `PATCH` | `/agendas/{agenda}/status` | Policy `manageStatus` | Ubah status agenda sesuai state machine `ALLOWED_TRANSITIONS` (`draft`, `scheduled`, `ongoing`, `completed`, `cancelled`). Pembukaan `ongoing` divalidasi minimal 15 menit sebelum `waktu_mulai`; mendukung opsional `allow_schedule_overlap` saat menerbitkan jadwal. |
-| `PATCH` | `/agendas/{agenda}/roles` | Policy `update` | Ubah penugasan `pimpinan_id` & `notulis_id`. |
+| `GET` | `/agendas/{agenda}` | Policy `view` / `viewStaff` | Detail lengkap agenda termasuk relasi peserta, notulensi tersanitasi, dokumentasi, dan objek `permissions` (10 flag izin aktual). |
+| `PUT` / `POST` | `/agendas/{agenda}` | Policy `update` | Pembaruan agenda (gunakan `POST` + `_method=PUT` untuk unggahan multipart; mendukung `allow_schedule_overlap`). Diizinkan bagi Penyelenggara serta **Pemimpin Rapat non-penyelenggara (`pimpinan_id`, baik `staff` maupun `admin` lintas unit) saat `scheduled`/`ongoing`**. Pada payload parsial atau pembaruan oleh non-penyelenggara, sasaran peserta (`target_type`, `unit_ids`, `user_ids`), `pimpinan_id`, `notulis_id`, dan `surat_edaran` dipreservasi aman tanpa ter-wipe. |
+| `DELETE` | `/agendas/{agenda}` | Policy `delete` (khusus Penyelenggara) | Hapus agenda beserta lampirannya. Khusus **Penyelenggara** (`$agenda->isOrganizer($user)`: Administrator, pembuat agenda, atau rekan Admin Unit dari unit penyelenggara); Admin Unit partisipan ditolak `403`. |
+| `PATCH` | `/agendas/{agenda}/status` | Policy `manageStatus` | Ubah status agenda sesuai state machine `ALLOWED_TRANSITIONS` (`draft`, `scheduled`, `ongoing`, `completed`, `cancelled`). Diizinkan bagi Penyelenggara dan Pemimpin Rapat (`scheduled`/`ongoing`). Pembukaan `ongoing` divalidasi minimal 15 menit sebelum `waktu_mulai`; mendukung opsional `allow_schedule_overlap` saat menerbitkan jadwal. |
+| `PATCH` | `/agendas/{agenda}/roles` | Policy `update` | Ubah penugasan `pimpinan_id` & `notulis_id` (hanya pegawai berstatus `is_active = true`). |
 | `POST` | `/agendas/{agenda}/participants` | Policy `manageParticipants` | Tambah peserta ASN secara ad-hoc (`user_ids[]`) pada rapat berstatus `scheduled` atau `ongoing` (termasuk oleh `staff` berstatus `pimpinan_id`) tanpa menimpa daftar `selected_units`. |
-| `GET` | `/agendas/{agenda}/surat-edaran` | Policy `view` / `viewStaff` | Streaming biner berkas `surat_edaran` (PDF/gambar). |
-| `POST` | `/agendas/{agenda}/surat-edaran` | Policy `manageCircular` | Unggah/ganti berkas surat edaran (`surat_edaran`: `pdf,jpg,jpeg,png,webp`, maks. 5 MB). |
+| `GET` | `/agendas/{agenda}/surat-edaran` | Policy `view` / `viewStaff` | Streaming biner berkas `surat_edaran` (PDF/gambar maupun hasil render PDF surat edaran digital). |
+| `POST` | `/agendas/{agenda}/surat-edaran` | Policy `manageCircular` (khusus Penyelenggara) | Unggah/ganti berkas surat edaran (`surat_edaran`: `pdf,jpg,jpeg,png,webp`, maks. 5 MB). Ditolak pada status `cancelled`. |
 | `GET` | `/agendas/{agenda}/surat-edaran/digital` | Policy `view` / `viewStaff` | Membaca konfigurasi dan isi HTML surat edaran digital. |
-| `PUT` / `POST` | `/agendas/{agenda}/surat-edaran/digital` | Policy `manageCircular` | Menyimpan naskah surat edaran digital (`template_type`, `nomor_surat`, `perihal`, `tanggal_surat`, `tujuan_surat`, `signer_role`, `signer_name`, dll.). |
-| `GET` | `/agendas/{agenda}/notulen` | Policy `view` / `viewStaff` | Mengambil data notulensi, kesimpulan, konfigurasi laporan, dan daftar dokumentasi. |
+| `PUT` / `POST` | `/agendas/{agenda}/surat-edaran/digital` | Policy `manageCircular` (khusus Penyelenggara) | Menyimpan naskah surat edaran digital (`template_type`, `nomor_surat`, `perihal`, `tanggal_surat`, `tujuan_surat`, `signer_role`, `signer_name`, dll.). |
+| `GET` | `/agendas/{agenda}/notulen` | Policy `manageMinutes` | Mengambil data notulensi, kesimpulan, konfigurasi laporan, dan daftar dokumentasi untuk workstation penyuntingan notulensi. |
 | `PUT` / `POST` | `/agendas/{agenda}/notulen` | Policy `manageMinutes` | Menyimpan `notulensi` dan `kesimpulan` (HTML disanitasi) serta opsional lampiran foto multipart. |
 | `POST` | `/agendas/{agenda}/documentations` | Policy `manageMinutes` | Unggah foto dokumentasi (`photo` atau `photos[]` maks. 10 berkas, `jpg,jpeg,png,webp`, masing-masing maks. 4 MB; disertai `caption` / `captions[]`). |
 | `DELETE` | `/agendas/{agenda}/documentations/{documentation}` | Policy `manageMinutes` | Menghapus satu foto dokumentasi rapat. |
+
+#### Skema Objek `permissions` (`AgendaResource`)
+
+Setiap item agenda menyertakan objek `permissions` yang dievaluasi langsung dari `AgendaPolicy` dan `Agenda::isOrganizer()` pada sisi server:
+
+| Key | Tipe | Makna & Aturan Otorisasi |
+|---|---|---|
+| `can_view_admin` | `bool` | `AgendaPolicy::view` — berhak membuka tampilan pengelolaan/pemantauan agenda. |
+| `can_update` | `bool` | `AgendaPolicy::update` — berhak menyunting detail rapat & penugasan peran (`roles`); mencakup Penyelenggara dan Pemimpin Rapat aktif (`scheduled`/`ongoing`). |
+| `can_delete` | `bool` | `AgendaPolicy::delete` — khusus Penyelenggara (`$agenda->isOrganizer($user)`); `false` bagi Admin Unit partisipan maupun `staff`. |
+| `can_manage_status` | `bool` | `AgendaPolicy::manageStatus` — berhak mengubah status rapat (Penyelenggara dan Pemimpin Rapat aktif saat `scheduled`/`ongoing`). |
+| `can_manage_minutes` | `bool` | `AgendaPolicy::manageMinutes` — berhak menyunting notulensi & foto dokumentasi (Penyelenggara selain `cancelled`, serta Pimpinan/Notulis tertunjuk khusus saat `ongoing`). |
+| `can_manage_circular` | `bool` | `AgendaPolicy::manageCircular` — khusus Penyelenggara (selain `cancelled`) untuk mengelola surat edaran. |
+| `can_manage_participants` | `bool` | `AgendaPolicy::manageParticipants` — berhak menambah peserta ASN ad-hoc saat `scheduled`/`ongoing` (Penyelenggara dan Pemimpin Rapat `pimpinan_id`). |
+| `can_edit_target_scope` | `bool` | `$agenda->isOrganizer($user)` — khusus Penyelenggara untuk mengubah `target_type` / daftar unit sasaran (`selected_units`) pada form edit; `false` bagi Pemimpin Rapat non-penyelenggara. |
+| `can_attend` | `bool` | `true` bila rapat berstatus `ongoing`, pengguna memenuhi syarat peserta, dan belum tercatat hadir. |
+| `can_export` | `bool` | `AgendaPolicy::view` — berhak mengunduh laporan PDF/DOCX/CSV agenda (termasuk `staff` yang ditunjuk sebagai `pimpinan_id`/`notulis_id`). |
+
+> **Panduan Integrasi UI Mobile:** Seluruh tombol aksi pada klien mobile (`Edit`, `Hapus`, `Ubah Status`, `Atur Peran`, `Tambah Peserta`, `Notulensi`, `Surat Edaran`, `Ekspor`, dan field sasaran unit) **wajib** merujuk ke flag `agenda.permissions.*` secara *fail-closed* (`?? false`) alih-alih mengecek `user.role` secara manual.
 
 ### 2.4. Presensi Kehadiran & Streaming Media Biometrik
 
@@ -119,12 +138,12 @@ Seluruh path berikut relatif terhadap prefix `/api/v1`.
 
 | Method | Path | Akses | Deskripsi & Parameter / Payload |
 |---|---|---|---|
-| `GET` | `/users/candidates` | `administrator`, `admin`, atau `staff` Pimpinan | Daftar kandidat ASN lintas seluruh unit (`search`, `unit_id`, opsional `agenda_id`). Akun `staff` diizinkan selama bertindak sebagai Pimpinan Rapat (`pimpinan_id`) pada `agenda_id` berstatus `scheduled`/`ongoing` (atau rapat aktif miliknya). Parameter `include_inactive=1` didukung khusus bagi `administrator`. |
+| `GET` | `/users/candidates` | `administrator`, `admin`, atau `staff` Pimpinan (wajib `?agenda_id={id}`) | Daftar kandidat ASN aktif lintas seluruh unit (dibatasi `limit(500)`, mendukung `search`, `unit_id`, `agenda_id`). Akun `staff` **wajib** menyertakan `?agenda_id={id}` dan hanya diizinkan bila bertindak sebagai Pimpinan Rapat (`pimpinan_id`) pada agenda berstatus `scheduled` atau `ongoing`. Parameter `include_inactive=1` didukung khusus bagi `administrator`. |
 | `GET` | `/users` | `administrator`, `admin` | Daftar pegawai terpaginasi (`page`, `per_page` max 50, `search`, `role`, `status`, `unit_id`) + statistik ringkas. |
 | `POST` | `/users` | Policy `create` | Tambah pegawai baru (`name`, `nip`, `username`, `email`, `role`, `unit_id`, `phone`, `is_active`, `password`). |
-| `GET` / `PUT` / `DELETE` | `/users/{user}` | `UserPolicy` | Detail, ubah, dan hapus akun pengguna sesuai batasan unit/peran. |
+| `GET` / `PUT` / `DELETE` | `/users/{user}` | `UserPolicy` | Detail, ubah, dan hapus akun pengguna sesuai batasan unit/peran (Admin Unit dilarang mengubah `role`, `unit_id`, atau menonaktifkan dirinya sendiri). |
 | `PATCH` | `/users/{user}/toggle-status` | Policy `update` | Aktif/nonaktifkan akun (sekaligus mencabut seluruh token saat dinonaktifkan). |
-| `GET` | `/units` | Sanctum (Terbatas pada write) | Daftar unit kerja (`all=true` untuk seluruh daftar dropdown tanpa paginasi, `status`, `search`, `page`, `per_page` max 50). |
+| `GET` | `/units` | `administrator`, `admin` (`403` untuk `staff`) | Daftar unit kerja (`all=true` untuk seluruh daftar dropdown tanpa paginasi, `status`, `search`, `page`, `per_page` max 50). Ditolak `403` bagi role `staff`. |
 | `POST` / `GET` / `PUT` / `DELETE` | `/units`, `/units/{unit}` | `UnitPolicy` (`administrator` untuk mutasi) | Pengelolaan master data unit kerja. |
 | `PATCH` | `/units/{unit}/toggle-status` | `administrator` | Aktif/nonaktifkan unit kerja. |
 | `GET` | `/reports/summary` | `administrator`, `admin` | Ringkasan analitik rapat sesuai lingkup peran (`start_date`, `end_date`, `status`, `tipe` / `tipe_rapat`, `unit_id`) memuat `format_stats`, `governance_rate`, `count_with_notulen`, `attendance_rate`, `unit_stats`, `member_stats`. |
