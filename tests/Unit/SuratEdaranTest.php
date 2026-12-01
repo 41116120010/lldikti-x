@@ -438,6 +438,7 @@ class SuratEdaranTest extends BaseTestCase
             'waktu_mulai' => now()->setDate(2026, 4, 15)->setTime(9, 0),
             'waktu_selesai' => now()->setDate(2026, 4, 15)->setTime(12, 0),
             'surat_edaran_type' => 'digital',
+            'surat_edaran_content' => '<p>Dengan hormat,</p><table><tr><th>No</th><th>Agenda</th></tr><tr><td>1</td><td>Evaluasi Triwulan</td></tr></table>',
             'surat_edaran_config' => [
                 'template_type' => 'undangan',
                 'show_kop' => true,
@@ -445,7 +446,8 @@ class SuratEdaranTest extends BaseTestCase
                 'show_lampiran' => true,
                 'nomor_surat' => '0834/LL10/AL.01/2026',
                 'tanggal_surat' => '15 April 2026',
-                'lampiran_content' => '<ol><li>Rektor Universitas Bung Hatta</li></ol>',
+                'tembusan' => "1. Sekretaris Jenderal Kemdiktisaintek\n2. Arsip",
+                'lampiran_content' => '<ol><li>Rektor Universitas Bung Hatta</li></ol><table><tr><th>Unit</th><th>Kuota</th></tr><tr><td>AKM</td><td>2</td></tr></table>',
             ],
         ]);
         $agenda->id = 88;
@@ -469,18 +471,32 @@ class SuratEdaranTest extends BaseTestCase
         @unlink($tmp);
 
         $this->assertStringNotContainsString('w:sz="0"', $docXml, 'Tabel tanpa border tidak boleh menulis w:sz="0"');
-        $this->assertStringNotContainsString('w:sz="0"', $headersXml, 'Header Kop tidak boleh menulis w:sz="0"');
+        $this->assertStringNotContainsString('w:sz="0"', $headersXml, 'Header tidak boleh menulis w:sz="0"');
 
-        $this->assertStringContainsString('<w:tblW w:w="10348" w:type="dxa"/>', $headersXml);
-        $this->assertStringContainsString('<w:tblInd w:w="-714" w:type="dxa"/>', $headersXml);
-        $this->assertStringContainsString('<w:bottom w:val="single" w:sz="18"', $headersXml);
-        $this->assertStringContainsString('w:w="108" w:type="dxa"', $headersXml);
+        // Editable Kop Surat lives in Page 1 body (word/document.xml) at 9071 twips, not in header1.xml
+        $this->assertStringContainsString('<w:tblW w:w="9071" w:type="dxa"/>', $docXml);
+        $this->assertStringContainsString('<w:bottom w:val="single" w:sz="18"', $docXml);
+        $this->assertStringNotContainsString('w:w="-714"', $docXml);
+        $this->assertStringNotContainsString('w:w="-714"', $headersXml);
+        $this->assertStringNotContainsString('LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X', $headersXml);
+        $this->assertStringContainsString('LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X', $docXml);
 
         $this->assertStringContainsString('<w:gridCol w:w="1140"', $docXml, 'Kolom label Tanggal pada lampiranMeta harus cukup 1140 twips agar tidak terpotong');
         $this->assertStringNotContainsString('<w:tblInd w:w="-76"', $docXml);
         $this->assertStringNotContainsString('<w:tblInd w:w="-142"', $docXml);
         $this->assertDoesNotMatchRegularExpression('#<w:tblPr>(?:(?!</w:tblPr>).)*?<w:jc w:val="start"/>.*?</w:tblPr>#s', $docXml);
         $this->assertDoesNotMatchRegularExpression('#<w:tblPr>(?:(?!</w:tblPr>).)*?<w:jc w:val="start"/>.*?</w:tblPr>#s', $headersXml);
+
+        // HTML <table> in surat_edaran_content and lampiran_content must render as native <w:tbl>, not pipe "|" text
+        $this->assertStringNotContainsString('No | Agenda', $docXml);
+        $this->assertStringNotContainsString('Unit | Kuota', $docXml);
+        $this->assertStringContainsString('Evaluasi Triwulan', $docXml);
+        $this->assertStringContainsString('Kuota', $docXml);
+        $this->assertGreaterThanOrEqual(6, substr_count($docXml, '<w:tbl>'));
+
+        // Tembusan must be outside any <w:tbl> (separate body paragraphs after signature table)
+        $this->assertStringContainsString('Tembusan:', $docXml);
+        $this->assertDoesNotMatchRegularExpression('#<w:tbl>(?:(?!</w:tbl>).)*Tembusan:.*?</w:tbl>#s', $docXml);
     }
 
     public function test_render_docx_converts_webp_custom_logo_and_preserves_unified_kop_typography(): void
@@ -542,11 +558,15 @@ class SuratEdaranTest extends BaseTestCase
             $zip->close();
 
             $this->assertTrue($hasEmbeddedPng, 'Logo .webp harus dikonversi otomatis menjadi PNG tersemat pada paket .docx.');
-            $this->assertStringContainsString('w:line="350" w:lineRule="exact"', $headersXml);
-            $this->assertStringContainsString('w:line="320" w:lineRule="exact"', $headersXml);
-            $this->assertStringContainsString('w:line="270" w:lineRule="exact"', $headersXml);
-            $this->assertStringContainsString('w:before="20" w:after="20"', $headersXml);
-            $this->assertStringContainsString('Laman lldikti10.kemdiktisaintek.go.id  Pos-el info.lldikti10@kemdiktisaintek.go.id', $headersXml);
+            $this->assertStringNotContainsString('w:lineRule="exact"', $docXml);
+            $this->assertStringNotContainsString('w:lineRule="exact"', $headersXml);
+            $this->assertStringContainsString('Times New Roman', $docXml);
+            $this->assertStringContainsString('<w:sz w:val="32"/>', $docXml);
+            $this->assertStringContainsString('<w:sz w:val="27"/>', $docXml);
+            $this->assertStringContainsString('<w:sz w:val="22"/>', $docXml);
+            $this->assertStringContainsString('LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X', $docXml);
+            $this->assertStringNotContainsString('LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X', $headersXml);
+            $this->assertStringContainsString('Laman lldikti10.kemdiktisaintek.go.id  Pos-el info.lldikti10@kemdiktisaintek.go.id', $docXml);
             $this->assertDoesNotMatchRegularExpression('#<w:tblPr>(?:(?!</w:tblPr>).)*?<w:jc w:val="start"/>.*?</w:tblPr>#s', $docXml);
             $this->assertDoesNotMatchRegularExpression('#<w:tblPr>(?:(?!</w:tblPr>).)*?<w:jc w:val="start"/>.*?</w:tblPr>#s', $headersXml);
         } finally {

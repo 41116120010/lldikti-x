@@ -5,19 +5,18 @@ namespace App\Services;
 use App\Models\Agenda;
 use App\Support\DocumentLayout;
 use App\Support\DocxHtmlRenderer;
+use App\Support\DocxLetterhead;
+use App\Support\DocxXmlNormalizer;
 use App\Support\Html;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use PhpOffice\PhpWord\ComplexType\TblWidth as ComplexTblWidth;
 use PhpOffice\PhpWord\Element\Header;
 use PhpOffice\PhpWord\IOFactory;
 use PhpOffice\PhpWord\PhpWord;
 use PhpOffice\PhpWord\Settings;
-use PhpOffice\PhpWord\SimpleType\Jc;
-use PhpOffice\PhpWord\SimpleType\LineSpacingRule;
 use PhpOffice\PhpWord\SimpleType\TblWidth;
 use RuntimeException;
 
@@ -297,41 +296,40 @@ class SuratEdaranService
             Settings::setTempDir($this->resolveTempDir());
 
             $word = new PhpWord;
-            $word->setDefaultFontName('Arial');
-            $word->setDefaultFontSize(12);
+            DocxHtmlRenderer::registerNumberingStyles($word);
+            $word->setDefaultFontName(DocumentLayout::BODY_FONT);
+            $word->setDefaultFontSize(DocumentLayout::BODY_SIZE_PT);
             $word->getSettings()->setEvenAndOddHeaders(false);
 
             // Fixed A4 Portrait (21.0 cm × 29.7 cm = 11906 × 16838 dxa)
-            // Margins: Left 3.0cm (1701 dxa), Right 2.0cm (1134 dxa), Bottom 2.5cm (1418 dxa),
-            // Top 0.59cm (333 dxa) with headerHeight 142 dxa when Kop active, else 1.0cm (567 dxa).
             // Printable width = 16.0 cm = 9071 dxa
-            $printableTwips = 9071;
+            $printableTwips = DocumentLayout::cmToTwips(DocumentLayout::contentWidthCm());
             $section = $word->addSection([
                 'paperSize' => 'A4',
                 'orientation' => 'portrait',
                 'pageSizeW' => 11906,
                 'pageSizeH' => 16838,
-                'marginTop' => ! empty($config['show_kop']) ? 333 : 567,
+                'marginTop' => DocumentLayout::cmToTwips(DocumentLayout::DOCX_LETTER_TOP_MARGIN_CM),
                 'marginRight' => 1134,
                 'marginBottom' => 1418,
                 'marginLeft' => 1701,
-                'headerHeight' => 142,
+                'headerHeight' => DocumentLayout::DOCX_LETTER_HEADER_HEIGHT_TWIPS,
             ]);
 
-            // 1. Kop Surat Dinas Resmi (Header Halaman 1 — titlePg aktif) & Running Page Number Halaman 2+
-            if (! empty($config['show_kop'])) {
-                $this->addDocxKopSurat($section, $config, $tempFiles);
-            } else {
-                // Ensure titlePg stays enabled so Page 1 omits the "-{PAGE}-" running header
-                $section->addHeader(Header::FIRST);
-            }
+            // Keep Page 1 free from running page numbers while putting "-{PAGE}-" on Page 2+
+            $section->addHeader(Header::FIRST);
+            $runningHeader = $section->addHeader(Header::AUTO);
+            $runningHeader->addPreserveText(
+                '-{PAGE}-',
+                ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT],
+                ['alignment' => 'center', 'spaceBefore' => 0, 'spaceAfter' => 180]
+            );
 
-        $runningHeader = $section->addHeader(Header::AUTO);
-        $runningHeader->addPreserveText(
-            '-{PAGE}-',
-            ['name' => 'Arial', 'size' => 12],
-            ['alignment' => Jc::CENTER, 'spaceBefore' => 0, 'spaceAfter' => 180]
-        );
+            // 1. Kop Surat Dinas Resmi di badan Halaman 1 (editable natively in Word/LibreOffice)
+            if (! empty($config['show_kop'])) {
+                $logoPath = $this->resolveKopLogoPath($config);
+                DocxLetterhead::render($section, $config, $logoPath, $tempFiles);
+            }
 
         $instansiTemplate = $config['template_type'] ?? 'undangan';
         $tujuanRaw = trim((string) ($config['tujuan_surat'] ?? ''));
@@ -344,26 +342,26 @@ class SuratEdaranService
             // Format Surat Edaran Resmi
             $section->addText(
                 $this->xmlSafe('SURAT EDARAN'),
-                ['name' => 'Arial', 'size' => 12, 'bold' => true, 'underline' => 'single'],
-                ['alignment' => Jc::CENTER, 'spaceBefore' => 120, 'spaceAfter' => 40]
+                ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT, 'bold' => true, 'underline' => 'single'],
+                ['alignment' => 'center', 'spaceBefore' => 120, 'spaceAfter' => 40, 'keepNext' => true]
             );
             $section->addText(
                 $this->xmlSafe('NOMOR '.($config['nomor_surat'] ?? '-')),
-                ['name' => 'Arial', 'size' => 12],
-                ['alignment' => Jc::CENTER, 'spaceBefore' => 0, 'spaceAfter' => 40]
+                ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT],
+                ['alignment' => 'center', 'spaceBefore' => 0, 'spaceAfter' => 40, 'keepNext' => true]
             );
             $section->addText(
                 $this->xmlSafe('TENTANG'),
-                ['name' => 'Arial', 'size' => 12, 'bold' => true],
-                ['alignment' => Jc::CENTER, 'spaceBefore' => 0, 'spaceAfter' => 20]
+                ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT, 'bold' => true],
+                ['alignment' => 'center', 'spaceBefore' => 0, 'spaceAfter' => 20, 'keepNext' => true]
             );
             $section->addText(
                 $this->xmlSafe(mb_strtoupper((string) ($config['perihal'] ?? $agenda->judul_rapat))),
-                ['name' => 'Arial', 'size' => 12, 'bold' => true],
-                ['alignment' => Jc::CENTER, 'spaceBefore' => 0, 'spaceAfter' => 200]
+                ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT, 'bold' => true],
+                ['alignment' => 'center', 'spaceBefore' => 0, 'spaceAfter' => 200]
             );
 
-            $this->addMultilineText($section, 'Yth. '.$tujuanFormatted, ['name' => 'Arial', 'size' => 12], ['spaceAfter' => 320]);
+            $this->addMultilineText($section, 'Yth. '.$tujuanFormatted, ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT], ['spaceAfter' => 320]);
 
             if (! empty($config['pembuka'])) {
                 $this->appendHtmlBlocksToSection($section, (string) $config['pembuka']);
@@ -372,7 +370,7 @@ class SuratEdaranService
                 $this->appendHtmlBlocksToSection($section, (string) $agenda->surat_edaran_content);
             }
             if (! empty($config['penutup'])) {
-                $this->appendHtmlBlocksToSection($section, (string) $config['penutup']);
+                $this->appendHtmlBlocksToSection($section, (string) $config['penutup'], false);
             }
 
             $this->addDocxFooterSignature(
@@ -386,7 +384,7 @@ class SuratEdaranService
             );
         } else {
             // Format Surat Undangan Rapat Kedinasan
-            $metaWidth = 9064;
+            $metaWidth = $printableTwips;
             $metaTable = $section->addTable([
                 'cellMarginTop' => 20,
                 'cellMarginBottom' => 20,
@@ -400,26 +398,26 @@ class SuratEdaranService
             $c1 = 1226;
             $c2 = 285;
             $c3 = 3871;
-            $c4 = 3682;
+            $c4 = $metaWidth - $c1 - $c2 - $c3;
 
             $noStyle = ['valign' => 'top'];
-            $fontMeta = ['name' => 'Arial', 'size' => 12];
-            $paraLeft = ['alignment' => Jc::START, 'spaceBefore' => 0, 'spaceAfter' => 20];
-            $paraRight = ['alignment' => Jc::END, 'spaceBefore' => 0, 'spaceAfter' => 20];
+            $fontMeta = ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT];
+            $paraLeft = ['alignment' => 'left', 'spaceBefore' => 0, 'spaceAfter' => 20];
+            $paraRight = ['alignment' => 'right', 'spaceBefore' => 0, 'spaceAfter' => 20];
 
-            $row1 = $metaTable->addRow();
+            $row1 = $metaTable->addRow(null, ['cantSplit' => true]);
             $row1->addCell($c1, $noStyle)->addText('Nomor', $fontMeta, $paraLeft);
             $row1->addCell($c2, $noStyle)->addText(':', $fontMeta, $paraLeft);
             $row1->addCell($c3, $noStyle)->addText($this->xmlSafe((string) ($config['nomor_surat'] ?? '-')), $fontMeta, $paraLeft);
             $row1->addCell($c4, $noStyle)->addText($this->xmlSafe((string) ($config['tanggal_surat'] ?? now()->translatedFormat('d F Y'))), $fontMeta, $paraRight);
 
-            $row2 = $metaTable->addRow();
+            $row2 = $metaTable->addRow(null, ['cantSplit' => true]);
             $row2->addCell($c1, $noStyle)->addText('Lampiran', $fontMeta, $paraLeft);
             $row2->addCell($c2, $noStyle)->addText(':', $fontMeta, $paraLeft);
             $row2->addCell($c3 + $c4, array_merge($noStyle, ['gridSpan' => 2]))
                 ->addText($this->xmlSafe((string) ($config['lampiran'] ?? '-')), $fontMeta, $paraLeft);
 
-            $row3 = $metaTable->addRow();
+            $row3 = $metaTable->addRow(null, ['cantSplit' => true]);
             $row3->addCell($c1, $noStyle)->addText('Hal', $fontMeta, $paraLeft);
             $row3->addCell($c2, $noStyle)->addText(':', $fontMeta, $paraLeft);
             $halCell = $row3->addCell($c3 + $c4, array_merge($noStyle, ['gridSpan' => 2]));
@@ -427,31 +425,31 @@ class SuratEdaranService
                 $halCell,
                 (string) ($config['perihal'] ?? $agenda->judul_rapat),
                 $fontMeta,
-                ['alignment' => Jc::BOTH, 'spaceBefore' => 0, 'spaceAfter' => 20]
+                ['alignment' => 'both', 'spaceBefore' => 0, 'spaceAfter' => 20]
             );
 
             $this->addTableSpacer($section, 120);
 
             $this->addMultilineText($section, 'Yth. '.$tujuanFormatted, $fontMeta, [
-                'alignment' => Jc::BOTH,
+                'alignment' => 'both',
                 'spaceBefore' => 160,
                 'spaceAfter' => 340,
             ]);
 
             if (! empty($config['pembuka'])) {
-                $this->appendHtmlBlocksToSection($section, (string) $config['pembuka']);
+                $this->appendHtmlBlocksToSection($section, (string) $config['pembuka'], false);
             } else {
                 $section->addText(
                     $this->xmlSafe('Dalam rangka pelaksanaan program kerja dan koordinasi pelaksanaan tugas kedinasan, dengan hormat kami mengharapkan kehadiran Bapak/Ibu pada'),
                     $fontMeta,
-                    ['alignment' => Jc::BOTH, 'spaceBefore' => 0, 'spaceAfter' => 20]
+                    ['alignment' => 'both', 'spaceBefore' => 0, 'spaceAfter' => 20]
                 );
             }
 
             $this->addTableSpacer($section, 100);
 
-            // Tabel Rincian Acara (1596 | 240 | 7228 dxa = 9064 dxa, sejajar kiri paragraf pembuka)
-            $detailWidth = 9064;
+            // Tabel Rincian Acara (1596 | 240 | 7235 dxa = 9071 dxa, sejajar kiri paragraf pembuka)
+            $detailWidth = $printableTwips;
             $detailTable = $section->addTable([
                 'cellMarginTop' => 30,
                 'cellMarginBottom' => 30,
@@ -475,7 +473,7 @@ class SuratEdaranService
             ];
 
             foreach ($details as [$dLabel, $dVal]) {
-                $dRow = $detailTable->addRow(417, ['exactHeight' => false]);
+                $dRow = $detailTable->addRow(417, ['exactHeight' => false, 'cantSplit' => true]);
                 $dRow->addCell($d1, $noStyle)->addText($this->xmlSafe($dLabel), $fontMeta, $paraLeft);
                 $dRow->addCell($d2, $noStyle)->addText(':', $fontMeta, $paraLeft);
                 $dRow->addCell($d3, $noStyle)->addText($this->xmlSafe($dVal), $fontMeta, $paraLeft);
@@ -491,12 +489,12 @@ class SuratEdaranService
             }
 
             if (! empty($config['penutup'])) {
-                $this->appendHtmlBlocksToSection($section, (string) $config['penutup']);
+                $this->appendHtmlBlocksToSection($section, (string) $config['penutup'], false);
             } else {
                 $section->addText(
                     $this->xmlSafe('Atas perhatian dan kerja sama yang baik, kami ucapkan terima kasih.'),
                     $fontMeta,
-                    ['alignment' => Jc::BOTH, 'spaceBefore' => 80, 'spaceAfter' => 280]
+                    ['alignment' => 'both', 'spaceBefore' => 80, 'spaceAfter' => 280]
                 );
             }
 
@@ -517,11 +515,11 @@ class SuratEdaranService
             $section->addPageBreak();
             $section->addText(
                 'Lampiran Surat',
-                ['name' => 'Arial', 'size' => 12],
-                ['alignment' => Jc::START, 'spaceBefore' => 160, 'spaceAfter' => 40]
+                ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT],
+                ['alignment' => 'left', 'spaceBefore' => 160, 'spaceAfter' => 40, 'keepNext' => true]
             );
 
-            $lampiranWidth = 9064;
+            $lampiranWidth = $printableTwips;
             $lampiranMeta = $section->addTable([
                 'cellMarginTop' => 20,
                 'cellMarginBottom' => 20,
@@ -536,15 +534,15 @@ class SuratEdaranService
             $l2 = 283;
             $l3 = $lampiranWidth - $l1 - $l2;
             $noStyle = ['valign' => 'top'];
-            $fontMeta = ['name' => 'Arial', 'size' => 12];
-            $paraLeft = ['alignment' => Jc::START, 'spaceBefore' => 0, 'spaceAfter' => 20];
+            $fontMeta = ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT];
+            $paraLeft = ['alignment' => 'left', 'spaceBefore' => 0, 'spaceAfter' => 20];
 
-            $lr1 = $lampiranMeta->addRow();
+            $lr1 = $lampiranMeta->addRow(null, ['cantSplit' => true]);
             $lr1->addCell($l1, $noStyle)->addText('Nomor', $fontMeta, $paraLeft);
             $lr1->addCell($l2, $noStyle)->addText(':', $fontMeta, $paraLeft);
             $lr1->addCell($l3, $noStyle)->addText($this->xmlSafe((string) ($config['nomor_surat'] ?? '-')), $fontMeta, $paraLeft);
 
-            $lr2 = $lampiranMeta->addRow();
+            $lr2 = $lampiranMeta->addRow(null, ['cantSplit' => true]);
             $lr2->addCell($l1, $noStyle)->addText('Tanggal', $fontMeta, $paraLeft);
             $lr2->addCell($l2, $noStyle)->addText(':', $fontMeta, $paraLeft);
             $lr2->addCell($l3, $noStyle)->addText($this->xmlSafe((string) ($config['tanggal_surat'] ?? now()->translatedFormat('d F Y'))), $fontMeta, $paraLeft);
@@ -554,11 +552,11 @@ class SuratEdaranService
             $lampiranTitle = trim((string) ($config['lampiran_title'] ?? 'Daftar Undangan')) ?: 'Daftar Undangan';
             $section->addText(
                 $this->xmlSafe($lampiranTitle),
-                ['name' => 'Arial', 'size' => 12],
-                ['alignment' => Jc::START, 'spaceBefore' => 120, 'spaceAfter' => 120]
+                ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT],
+                ['alignment' => 'left', 'spaceBefore' => 120, 'spaceAfter' => 120, 'keepNext' => true]
             );
 
-            $this->appendHtmlBlocksToSection($section, (string) $config['lampiran_content']);
+            $this->appendHtmlBlocksToSection($section, (string) $config['lampiran_content'], false);
         }
 
             $tempDocx = WordExportService::createTempFile('siperapat_surat_docx_', $tempFiles);
@@ -572,7 +570,7 @@ class SuratEdaranService
                 throw new RuntimeException('Gagal membaca hasil ekspor Word Surat Dinas.');
             }
 
-            return $bytes;
+            return DocxXmlNormalizer::normalize($bytes);
         } finally {
             error_reporting($oldReporting);
             foreach ($tempFiles as $tmp) {
@@ -619,165 +617,27 @@ class SuratEdaranService
     }
 
     /**
-     * @param  array<int, string>  $tempFiles
+     * Resolve letterhead logo path when show_logo is enabled (custom upload or bundled emblem).
+     *
+     * @param  array<string, mixed>  $config
      */
-    private function addDocxKopSurat($section, array $config, array &$tempFiles): void
+    private function resolveKopLogoPath(array $config): ?string
     {
-        $instansiIndukRaw = trim((string) ($config['instansi_induk'] ?? "KEMENTERIAN PENDIDIKAN TINGGI,\nSAINS, DAN TEKNOLOGI"));
-        if ($instansiIndukRaw === 'KEMENTERIAN PENDIDIKAN TINGGI, SAINS, DAN TEKNOLOGI') {
-            $instansiIndukLines = ['KEMENTERIAN PENDIDIKAN TINGGI,', 'SAINS, DAN TEKNOLOGI'];
-        } else {
-            $instansiIndukLines = array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', $instansiIndukRaw))));
+        if (empty($config['show_logo'])) {
+            return null;
         }
 
-        $instansiPelaksana = trim((string) ($config['instansi_pelaksana'] ?? 'LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X'));
-        if ($instansiPelaksana === 'LEMBAGA LAYANAN PENDIDIKAN TINGGI (LLDIKTI) WILAYAH X') {
-            $instansiPelaksana = 'LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X';
-        }
-        $alamatRaw = trim((string) ($config['alamat_kontak'] ?? Agenda::DEFAULT_REPORT_ALAMAT_KONTAK));
-        $alamatLines = array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', $alamatRaw))));
-
-        $logoPath = null;
-        if (! empty($config['show_logo'])) {
-            $customLogo = $config['custom_logo_path'] ?? null;
-            if ($customLogo && Storage::disk('public')->exists($customLogo)) {
-                $candidate = Storage::disk('public')->path($customLogo);
-                if (is_file($candidate)) {
-                    $logoPath = $candidate;
-                }
-            }
-            if ($logoPath === null) {
-                $bundled = public_path('images/tut-wuri-handayani-kop.png');
-                if (is_file($bundled)) {
-                    $logoPath = $bundled;
-                }
+        $customLogo = $config['custom_logo_path'] ?? null;
+        if ($customLogo && Storage::disk('public')->exists($customLogo)) {
+            $candidate = Storage::disk('public')->path($customLogo);
+            if (is_file($candidate)) {
+                return $candidate;
             }
         }
 
-        $logoInfo = null;
-        if ($logoPath !== null) {
-            $detected = @getimagesize($logoPath);
-            $imageType = is_array($detected) ? ($detected[2] ?? null) : null;
-            $mime = is_array($detected) ? ($detected['mime'] ?? '') : '';
+        $bundled = public_path('images/tut-wuri-handayani-kop.png');
 
-            if (
-                $imageType === IMAGETYPE_WEBP
-                || $mime === 'image/webp'
-                || str_ends_with(strtolower($logoPath), '.webp')
-            ) {
-                $converted = $this->convertImageToTempPng($logoPath, $tempFiles);
-                if ($converted !== null) {
-                    $logoPath = $converted;
-                    $detected = @getimagesize($logoPath);
-                } else {
-                    $logoPath = null;
-                    $detected = false;
-                }
-            }
-
-            if (is_array($detected) && ($detected[0] ?? 0) > 0 && ($detected[1] ?? 0) > 0) {
-                $logoInfo = $detected;
-            } else {
-                $logoPath = null;
-            }
-        }
-
-        // Lebar total Kop 18.25 cm (10348 dxa) di Header Halaman 1, menjorok -1.26 cm (-714 dxa) dari margin isi
-        $kopWidthTwips = DocumentLayout::KOP_WIDTH_TWIPS;
-        $header = $section->addHeader(Header::FIRST);
-        $kopTable = $header->addTable([
-            'cellMarginTop' => 0,
-            'cellMarginBottom' => 60,
-            'cellMarginLeft' => 108,
-            'cellMarginRight' => 108,
-            'width' => $kopWidthTwips,
-            'unit' => TblWidth::TWIP,
-            'layout' => 'fixed',
-        ]);
-        $kopTable->getStyle()->setIndent(new ComplexTblWidth(DocumentLayout::KOP_BLEED_LEFT_TWIPS, TblWidth::TWIP));
-
-        $row = $kopTable->addRow();
-        $bottomRuleCell = [
-            'borderBottomSize' => (int) round(DocumentLayout::RULE_WEIGHT_PT * 8), // 2.25pt solid black rule
-            'borderBottomColor' => '000000',
-            'valign' => 'center',
-        ];
-
-        if ($logoPath !== null && $logoInfo !== null) {
-            $logoColTwips = DocumentLayout::KOP_LOGO_COL_TWIPS;
-            $textColTwips = DocumentLayout::KOP_TEXT_COL_TWIPS;
-
-            $logoScale = min(
-                1.0,
-                DocumentLayout::KOP_LOGO_WIDTH_PT / $logoInfo[0],
-                DocumentLayout::KOP_LOGO_HEIGHT_PT / $logoInfo[1]
-            );
-            $logoWidthPt = round($logoInfo[0] * $logoScale, 1);
-            $logoHeightPt = round($logoInfo[1] * $logoScale, 1);
-
-            $logoCell = $row->addCell($logoColTwips, $bottomRuleCell);
-            $logoCell->addImage($logoPath, [
-                'width' => $logoWidthPt,
-                'height' => $logoHeightPt,
-                'alignment' => Jc::CENTER,
-            ]);
-            $textCell = $row->addCell($textColTwips, $bottomRuleCell);
-        } else {
-            $textCell = $row->addCell($kopWidthTwips, $bottomRuleCell);
-        }
-
-        foreach ($instansiIndukLines as $line) {
-            $textCell->addText(
-                $this->xmlSafe(mb_strtoupper($line)),
-                ['name' => DocumentLayout::KOP_FONT, 'size' => DocumentLayout::MINISTRY_SIZE_PT, 'bold' => false],
-                [
-                    'alignment' => Jc::CENTER,
-                    'space' => [
-                        'before' => 0,
-                        'after' => 0,
-                        'line' => DocumentLayout::ptToTwips(DocumentLayout::MINISTRY_LINE_PT),
-                        'lineRule' => LineSpacingRule::EXACT,
-                    ],
-                ]
-            );
-        }
-
-        $textCell->addText(
-            $this->xmlSafe(mb_strtoupper($instansiPelaksana)),
-            ['name' => DocumentLayout::KOP_FONT, 'size' => DocumentLayout::AGENCY_SIZE_PT, 'bold' => true],
-            [
-                'alignment' => Jc::CENTER,
-                'space' => [
-                    'before' => 20,
-                    'after' => 20,
-                    'line' => DocumentLayout::ptToTwips(DocumentLayout::AGENCY_LINE_PT),
-                    'lineRule' => LineSpacingRule::EXACT,
-                ],
-            ]
-        );
-
-        foreach ($alamatLines as $addrLine) {
-            $textCell->addText(
-                $this->xmlSafeKeepSpaces($addrLine),
-                ['name' => DocumentLayout::KOP_FONT, 'size' => DocumentLayout::ADDRESS_SIZE_PT, 'bold' => false],
-                [
-                    'alignment' => Jc::CENTER,
-                    'space' => [
-                        'before' => 0,
-                        'after' => 0,
-                        'line' => DocumentLayout::ptToTwips(DocumentLayout::ADDRESS_LINE_PT),
-                        'lineRule' => LineSpacingRule::EXACT,
-                    ],
-                ]
-            );
-        }
-
-        // OOXML header table requires a trailing paragraph separator before document body
-        $header->addText('', ['size' => 1], [
-            'spaceBefore' => 0,
-            'spaceAfter' => 140,
-            'lineHeight' => 1.0,
-        ]);
+        return is_file($bundled) ? $bundled : null;
     }
 
     private function addDocxFooterSignature(
@@ -801,79 +661,125 @@ class SuratEdaranService
             'layout' => 'fixed',
         ]);
 
-        $leftTwips = 5040;
+        $leftTwips = 4800;
         $rightTwips = $printableTwips - $leftTwips;
         $noBorder = ['valign' => 'top'];
-        $font = ['name' => 'Arial', 'size' => 12];
-        $fontNormal = ['name' => 'Arial', 'size' => 12, 'bold' => false];
-        $para = ['alignment' => Jc::START, 'spaceBefore' => 0, 'spaceAfter' => 20];
+        $font = ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT];
+        $fontNormal = ['name' => DocumentLayout::BODY_FONT, 'size' => DocumentLayout::BODY_SIZE_PT, 'bold' => false];
+        $para = ['alignment' => 'left', 'spaceBefore' => 0, 'spaceAfter' => 20];
+        $paraKeep = array_merge($para, ['keepNext' => true]);
 
-        $row1 = $footerTable->addRow(null, ['cantSplit' => true]);
-        $row1->addCell($leftTwips, $noBorder)->addText('', $font, $para);
-        $rightCell = $row1->addCell($rightTwips, $noBorder);
+        $row = $footerTable->addRow(null, ['cantSplit' => true]);
+        $row->addCell($leftTwips, $noBorder)->addText('', $font, $para);
+        $rightCell = $row->addCell($rightTwips, $noBorder);
 
         if ($isEdaran) {
-            $rightCell->addText($this->xmlSafe('Ditetapkan di '.($config['tempat_surat'] ?? 'Padang')), $font, $para);
-            $rightCell->addText($this->xmlSafe('pada tanggal '.($config['tanggal_surat'] ?? now()->translatedFormat('d F Y'))), $font, ['alignment' => Jc::START, 'spaceBefore' => 0, 'spaceAfter' => 80]);
+            $rightCell->addText($this->xmlSafe('Ditetapkan di '.($config['tempat_surat'] ?? 'Padang')), $font, $paraKeep);
+            $rightCell->addText(
+                $this->xmlSafe('pada tanggal '.($config['tanggal_surat'] ?? now()->translatedFormat('d F Y'))),
+                $font,
+                ['alignment' => 'left', 'spaceBefore' => 0, 'spaceAfter' => 80, 'keepNext' => true]
+            );
         }
 
-        $rightCell->addText($this->xmlSafe($signerRoleClean.','), $font, $para);
+        $rightCell->addText($this->xmlSafe($signerRoleClean.','), $font, $paraKeep);
 
         $signatureMode = $config['signature_mode'] ?? (! empty($config['show_signature']) ? 'stamp' : 'blank');
         if ($signatureMode === 'stamp') {
             $rightCell->addText(
                 $this->xmlSafe('[Tanda Tangan Digital Tersertifikasi SIPERAPAT]'),
-                ['name' => 'Arial', 'size' => 8, 'bold' => true, 'color' => '1E3A8A'],
-                ['alignment' => Jc::START, 'spaceBefore' => 240, 'spaceAfter' => 240]
+                ['name' => DocumentLayout::BODY_FONT, 'size' => 8, 'bold' => true, 'color' => '1E3A8A'],
+                ['alignment' => 'left', 'spaceBefore' => 240, 'spaceAfter' => 240, 'keepNext' => true]
             );
         } elseif ($signatureMode === 'tte_placeholder') {
             $rightCell->addText(
                 $this->xmlSafe('     ${ttd_pengirim}'),
                 $fontNormal,
-                ['alignment' => Jc::START, 'spaceBefore' => 240, 'spaceAfter' => 240]
+                ['alignment' => 'left', 'spaceBefore' => 240, 'spaceAfter' => 240, 'keepNext' => true]
             );
         } else {
-            $rightCell->addText('', $font, ['spaceBefore' => 380, 'spaceAfter' => 380]);
+            $rightCell->addText('', $font, ['spaceBefore' => 380, 'spaceAfter' => 380, 'keepNext' => true]);
         }
 
-        $rightCell->addText($this->xmlSafe($signerNameClean), $fontNormal, $para);
+        $rightCell->addText($this->xmlSafe($signerNameClean), $fontNormal, $paraKeep);
 
-        $tembusanRaw = trim((string) ($config['tembusan'] ?? ''));
-        $row2 = $footerTable->addRow(null, ['cantSplit' => true]);
-        $leftNipCell = $row2->addCell($leftTwips, $noBorder);
-        if ($tembusanRaw !== '') {
-            $leftNipCell->addText('Tembusan:', $fontNormal, $para);
-        } else {
-            $leftNipCell->addText('', $fontNormal, $para);
-        }
-
-        $rightNipCell = $row2->addCell($rightTwips, $noBorder);
-        $nipRun = $rightNipCell->addTextRun($para);
+        $nipRun = $rightCell->addTextRun($para);
         $nipRun->addText('NIP ', $fontNormal);
         $nipRun->addText($this->xmlSafe($signerNipClean), $fontNormal);
 
+        $tembusanRaw = trim((string) ($config['tembusan'] ?? ''));
         if ($tembusanRaw !== '') {
-            $row3 = $footerTable->addRow(null, ['cantSplit' => true]);
-            $tembusanCell = $row3->addCell($printableTwips, array_merge($noBorder, ['gridSpan' => 2]));
-            $lines = array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', $tembusanRaw))));
-            foreach ($lines as $tLine) {
-                $tembusanCell->addText($this->xmlSafe($tLine), $fontNormal, $para);
+            $lines = array_values(array_filter(
+                array_map('trim', preg_split('/\r\n|\r|\n/', $tembusanRaw) ?: []),
+                static fn (string $line): bool => $line !== ''
+            ));
+
+            if ($lines !== []) {
+                $section->addText(
+                    'Tembusan:',
+                    $fontNormal,
+                    ['alignment' => 'left', 'spaceBefore' => 140, 'spaceAfter' => 20, 'keepNext' => true]
+                );
+
+                $lastIdx = count($lines) - 1;
+                foreach ($lines as $idx => $tLine) {
+                    $lineStyle = ['alignment' => 'left', 'spaceBefore' => 0, 'spaceAfter' => 20];
+                    if ($idx < $lastIdx) {
+                        $lineStyle['keepNext'] = true;
+                    }
+                    $section->addText($this->xmlSafe($tLine), $fontNormal, $lineStyle);
+                }
             }
         }
     }
 
-    private function appendHtmlBlocksToSection($section, string $html): void
+    private function appendHtmlBlocksToSection($section, string $html, bool $addTrailingSpacer = true): void
     {
-        DocxHtmlRenderer::renderHtml($section, $html, [
-            'fontName' => 'Arial',
-            'fontSizePt' => 12.0,
+        $segments = DocxHtmlRenderer::segmentBlocks($html);
+        if ($segments === []) {
+            return;
+        }
+
+        $proseOptions = [
+            'fontName' => DocumentLayout::BODY_FONT,
+            'fontSizePt' => DocumentLayout::BODY_SIZE_PT,
             'lineHeight' => 1.15,
             'defaultAlign' => 'both',
-            'spaceAfterPt' => 0.0,
+            'spaceAfterPt' => 4.0,
             'listLeftStepTwips' => 360,
             'listHangingTwips' => 360,
-            'listSpaceAfterPt' => 0.0,
-        ]);
+            'listSpaceAfterPt' => 2.0,
+            'useNativeLists' => true,
+        ];
+
+        $tableOptions = [
+            'fontName' => DocumentLayout::BODY_FONT,
+            'fontSizePt' => DocumentLayout::BODY_SIZE_PT,
+            'lineHeight' => 1.15,
+            'defaultAlign' => 'both',
+        ];
+
+        $lastIndex = count($segments) - 1;
+        foreach ($segments as $index => $segment) {
+            if ($segment['type'] === 'table' && isset($segment['node'])) {
+                DocxHtmlRenderer::renderTable(
+                    $section,
+                    $segment['node'],
+                    DocumentLayout::contentWidthCm(),
+                    $tableOptions
+                );
+            } else {
+                DocxHtmlRenderer::renderNodes($section, $segment['nodes'] ?? [], $proseOptions);
+            }
+
+            if ($index < $lastIndex) {
+                $this->addTableSpacer($section, 80);
+            }
+        }
+
+        if ($addTrailingSpacer) {
+            $this->addTableSpacer($section, 100);
+        }
     }
 
     /**
@@ -963,52 +869,6 @@ class SuratEdaranService
         $normalized = preg_replace('/[\r\n\t]+/u', ' ', trim($text)) ?? trim($text);
 
         return $this->xmlSafe($normalized);
-    }
-
-    /**
-     * Convert non-PhpWord image formats (e.g. WebP) to a temporary PNG file via GD.
-     *
-     * @param  array<int, string>  $tempFiles
-     */
-    private function convertImageToTempPng(string $sourcePath, array &$tempFiles): ?string
-    {
-        if (! extension_loaded('gd') || ! is_file($sourcePath)) {
-            return null;
-        }
-
-        $raw = @file_get_contents($sourcePath);
-        if ($raw === false || $raw === '') {
-            return null;
-        }
-
-        $gdImg = @imagecreatefromstring($raw);
-        if (! $gdImg && function_exists('imagecreatefromwebp')) {
-            $gdImg = @imagecreatefromwebp($sourcePath);
-        }
-        if (! $gdImg) {
-            return null;
-        }
-
-        imagealphablending($gdImg, false);
-        imagesavealpha($gdImg, true);
-
-        $base = WordExportService::createTempFile('siperapat_kop_', $tempFiles);
-        if ($base === null) {
-            imagedestroy($gdImg);
-
-            return null;
-        }
-
-        $pngPath = $base.'.png';
-        $saved = @imagepng($gdImg, $pngPath);
-        imagedestroy($gdImg);
-
-        if (! $saved || ! is_file($pngPath)) {
-            return null;
-        }
-        $tempFiles[] = $pngPath;
-
-        return $pngPath;
     }
 
     /**

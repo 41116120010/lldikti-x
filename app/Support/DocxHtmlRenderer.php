@@ -5,8 +5,10 @@ namespace App\Support;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
-use PhpOffice\PhpWord\SimpleType\LineSpacingRule;
+use PhpOffice\PhpWord\Element\AbstractContainer;
+use PhpOffice\PhpWord\PhpWord;
 use PhpOffice\PhpWord\SimpleType\TblWidth;
+use PhpOffice\PhpWord\Style;
 
 /**
  * Shared HTML-to-PhpWord renderer for official LLDIKTI documents
@@ -14,7 +16,13 @@ use PhpOffice\PhpWord\SimpleType\TblWidth;
  */
 final class DocxHtmlRenderer
 {
+    public const BULLET_LIST_STYLE = 'siperapat_bullet';
+
+    public const DECIMAL_LIST_STYLE = 'siperapat_decimal';
+
     private const MAX_TABLE_SPAN = 50;
+
+    private const MAX_LIST_DEPTH = 2;
 
     private const BLOCK_TAGS = [
         'p', 'div', 'h2', 'h3', 'h4', 'ul', 'ol', 'blockquote', 'hr', 'table',
@@ -41,6 +49,107 @@ final class DocxHtmlRenderer
         'grey' => '64748B',
         'slate' => '334155',
     ];
+
+    /**
+     * Register native Word numbering styles (bullet & multilevel decimal) on the PhpWord instance.
+     * Safe to invoke multiple times (PhpWord Style registry is idempotent by style name).
+     */
+    public static function registerNumberingStyles(PhpWord $word): void
+    {
+        $word->addNumberingStyle(self::BULLET_LIST_STYLE, self::bulletNumberingDefinition());
+        $word->addNumberingStyle(self::DECIMAL_LIST_STYLE, self::decimalNumberingDefinition());
+    }
+
+    /**
+     * @return array<string,mixed>
+     */
+    private static function bulletNumberingDefinition(): array
+    {
+        return [
+            'type' => 'multilevel',
+            'levels' => [
+                [
+                    'format' => 'bullet',
+                    'text' => '•',
+                    'left' => 360,
+                    'hanging' => 360,
+                    'tabPos' => 360,
+                    'font' => 'Arial',
+                    'alignment' => 'left',
+                ],
+                [
+                    'format' => 'bullet',
+                    'text' => '◦',
+                    'left' => 720,
+                    'hanging' => 360,
+                    'tabPos' => 720,
+                    'font' => 'Arial',
+                    'alignment' => 'left',
+                ],
+                [
+                    'format' => 'bullet',
+                    'text' => '▪',
+                    'left' => 1080,
+                    'hanging' => 360,
+                    'tabPos' => 1080,
+                    'font' => 'Arial',
+                    'alignment' => 'left',
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string,mixed>
+     */
+    private static function decimalNumberingDefinition(): array
+    {
+        return [
+            'type' => 'multilevel',
+            'levels' => [
+                [
+                    'format' => 'decimal',
+                    'text' => '%1.',
+                    'left' => 360,
+                    'hanging' => 360,
+                    'tabPos' => 360,
+                    'font' => 'Arial',
+                    'alignment' => 'left',
+                ],
+                [
+                    'format' => 'lowerLetter',
+                    'text' => '%2.',
+                    'left' => 720,
+                    'hanging' => 360,
+                    'tabPos' => 720,
+                    'font' => 'Arial',
+                    'alignment' => 'left',
+                ],
+                [
+                    'format' => 'lowerRoman',
+                    'text' => '%3.',
+                    'left' => 1080,
+                    'hanging' => 360,
+                    'tabPos' => 1080,
+                    'font' => 'Arial',
+                    'alignment' => 'left',
+                ],
+            ],
+        ];
+    }
+
+    private static function ensureNumberingStyleRegistered(string $styleName): void
+    {
+        if (Style::getStyle($styleName) !== null) {
+            return;
+        }
+
+        if ($styleName === self::BULLET_LIST_STYLE) {
+            Style::addNumberingStyle(self::BULLET_LIST_STYLE, self::bulletNumberingDefinition());
+        } elseif ($styleName === self::DECIMAL_LIST_STYLE) {
+            Style::addNumberingStyle(self::DECIMAL_LIST_STYLE, self::decimalNumberingDefinition());
+        }
+    }
 
     /**
      * Split sanitised HTML into sequential segments: prose blocks vs top-level tables.
@@ -208,9 +317,7 @@ final class DocxHtmlRenderer
         }
 
         $totalTwips = DocumentLayout::cmToTwips($contentWidthCm);
-        $baseColTwips = (int) floor($totalTwips / $maxCols);
-        $colTwips = array_fill(0, $maxCols, $baseColTwips);
-        $colTwips[$maxCols - 1] += $totalTwips - ($baseColTwips * $maxCols);
+        $colTwips = self::computeTableColumnWidths($rows, $maxCols, $totalTwips);
 
         $tableStyle = [
             'unit' => TblWidth::TWIP,
@@ -220,8 +327,8 @@ final class DocxHtmlRenderer
             'borderColor' => DocumentLayout::BORDER_COLOR,
             'cellMarginTop' => 60,
             'cellMarginBottom' => 60,
-            'cellMarginLeft' => 90,
-            'cellMarginRight' => 90,
+            'cellMarginLeft' => 80,
+            'cellMarginRight' => 80,
         ];
 
         $table = $section->addTable($tableStyle);
@@ -291,13 +398,15 @@ final class DocxHtmlRenderer
 
                 $cellOptions = array_merge($options, [
                     'fontSizePt' => min((float) ($options['fontSizePt'] ?? 12.0), 11.0),
-                    'linePt' => isset($options['linePt']) ? min((float) $options['linePt'], 15.0) : null,
-                    'defaultAlign' => self::extractAlignment($domCell, $isTh ? 'left' : 'left'),
+                    'lineHeight' => (float) ($options['lineHeight'] ?? 1.15),
+                    'defaultAlign' => self::extractAlignment($domCell, 'left'),
                     'defaultBold' => $isTh,
                     'spaceAfterPt' => 0.0,
                     'requireParagraph' => true,
                     'allowNestedTables' => false,
+                    'useNativeLists' => false,
                 ]);
+                unset($cellOptions['linePt']);
 
                 $cellChildren = [];
                 foreach ($domCell->childNodes as $child) {
@@ -366,9 +475,14 @@ final class DocxHtmlRenderer
     {
         if ($tag === 'hr') {
             $container->addText(
-                '____________________________________________________________',
-                ['name' => $options['fontName'] ?? 'Times New Roman', 'size' => 8, 'color' => '94A3B8'],
-                ['alignment' => 'center', 'spaceBefore' => 40, 'spaceAfter' => $isLast ? 0 : 60]
+                '',
+                ['name' => $options['fontName'] ?? 'Arial', 'size' => 2],
+                [
+                    'borderBottomSize' => 6,
+                    'borderBottomColor' => '94A3B8',
+                    'spaceBefore' => 40,
+                    'spaceAfter' => $isLast ? 0 : 80,
+                ]
             );
 
             return;
@@ -399,6 +513,7 @@ final class DocxHtmlRenderer
             };
             $align = self::extractAlignment($element, 'left');
             $pStyle = self::paragraphStyle($options, align: $align, spaceBeforePt: 4, spaceAfterPt: $isLast ? 0 : 3);
+            $pStyle['keepNext'] = true;
             $font = array_merge(self::baseFontStyle($options), ['size' => $sizePt, 'bold' => true]);
             $run = $container->addTextRun($pStyle);
             self::appendInlineChildren($run, $element, $font);
@@ -442,6 +557,13 @@ final class DocxHtmlRenderer
             }
         }
 
+        $useNativeLists = (bool) ($options['useNativeLists'] ?? true)
+            && ($container instanceof AbstractContainer || method_exists($container, 'addListItemRun'));
+        $listStyleName = $listTag === 'ol' ? self::DECIMAL_LIST_STYLE : self::BULLET_LIST_STYLE;
+        if ($useNativeLists) {
+            self::ensureNumberingStyleRegistered($listStyleName);
+        }
+
         $bullets = ['• ', '◦ ', '▪ '];
         $bullet = $bullets[$level % count($bullets)];
         $itemCount = count($items);
@@ -468,18 +590,35 @@ final class DocxHtmlRenderer
                 spaceBeforePt: 0.0,
                 spaceAfterPt: $itemSpaceAfter
             );
-            $leftStep = (int) ($options['listLeftStepTwips'] ?? 360);
-            $hanging = (int) ($options['listHangingTwips'] ?? 220);
-            $pStyle['indentation'] = [
-                'left' => $leftStep * ($level + 1),
-                'hanging' => $hanging,
-            ];
 
             $font = self::applyElementStyles(self::baseFontStyle($options), $li);
-            $run = $container->addTextRun($pStyle);
-            $run->addText(self::xmlSafe($prefix), $font);
-            foreach ($inlineChildren as $inlineChild) {
-                self::appendInlineNode($run, $inlineChild, $font);
+            $hasInline = self::hasVisibleInlineContent($inlineChildren);
+
+            if ($hasInline || $nestedLists === []) {
+                if ($useNativeLists) {
+                    $clampedDepth = min(self::MAX_LIST_DEPTH, max(0, $level));
+                    $run = $container->addListItemRun($clampedDepth, $listStyleName, $pStyle);
+                    if ($hasInline) {
+                        foreach ($inlineChildren as $inlineChild) {
+                            self::appendInlineNode($run, $inlineChild, $font);
+                        }
+                    } else {
+                        $run->addText('', $font);
+                    }
+                } else {
+                    $leftStep = (int) ($options['listLeftStepTwips'] ?? 360);
+                    $hanging = (int) ($options['listHangingTwips'] ?? 220);
+                    $pStyle['indentation'] = [
+                        'left' => $leftStep * ($level + 1),
+                        'hanging' => $hanging,
+                    ];
+
+                    $run = $container->addTextRun($pStyle);
+                    $run->addText(self::xmlSafe($prefix), $font);
+                    foreach ($inlineChildren as $inlineChild) {
+                        self::appendInlineNode($run, $inlineChild, $font);
+                    }
+                }
             }
 
             $nestedCount = count($nestedLists);
@@ -633,18 +772,30 @@ final class DocxHtmlRenderer
     private static function extractAlignment(DOMElement $element, string $fallback = 'both'): string
     {
         $raw = '';
-        if ($element->hasAttribute('style') && preg_match('/text-align\s*:\s*(left|center|right|justify)/i', $element->getAttribute('style'), $m)) {
+        if ($element->hasAttribute('style') && preg_match('/text-align\s*:\s*(left|center|right|justify|both)/i', $element->getAttribute('style'), $m)) {
             $raw = strtolower($m[1]);
         } elseif ($element->hasAttribute('align')) {
             $raw = strtolower(trim($element->getAttribute('align')));
         }
 
-        return match ($raw) {
+        return self::normalizeAlignment($raw, $fallback);
+    }
+
+    private static function normalizeAlignment(?string $raw, string $fallback = 'both'): string
+    {
+        $normalizedFallback = match (strtolower(trim($fallback))) {
+            'left' => 'left',
+            'center' => 'center',
+            'right' => 'right',
+            default => 'both',
+        };
+
+        return match (strtolower(trim((string) $raw))) {
             'left' => 'left',
             'center' => 'center',
             'right' => 'right',
             'justify', 'both' => 'both',
-            default => $fallback,
+            default => $normalizedFallback,
         };
     }
 
@@ -710,25 +861,148 @@ final class DocxHtmlRenderer
         $resolvedAfterPt = $spaceAfterPt ?? (float) ($options['spaceAfterPt'] ?? 0.0);
         $beforeTwips = DocumentLayout::ptToTwips($spaceBeforePt);
         $afterTwips = DocumentLayout::ptToTwips($resolvedAfterPt);
+        $resolvedAlign = self::normalizeAlignment($align ?? ($options['defaultAlign'] ?? 'both'));
 
-        $para = [
-            'alignment' => $align ?? ($options['defaultAlign'] ?? 'both'),
+        return [
+            'alignment' => $resolvedAlign,
             'spaceBefore' => $beforeTwips,
             'spaceAfter' => $afterTwips,
+            'lineHeight' => (float) ($options['lineHeight'] ?? 1.15),
         ];
+    }
 
-        if (isset($options['linePt']) && $options['linePt'] !== null) {
-            $para['space'] = [
-                'before' => $beforeTwips,
-                'after' => $afterTwips,
-                'line' => DocumentLayout::ptToTwips((float) $options['linePt']),
-                'lineRule' => LineSpacingRule::EXACT,
-            ];
-        } elseif (isset($options['lineHeight'])) {
-            $para['lineHeight'] = (float) $options['lineHeight'];
+    /**
+     * Compute smart proportional column widths (in twips) based on header/body text length
+     * so narrow columns (No, Kode, %, short numbers) stay compact while prose columns expand,
+     * with exact sum === $totalTwips (zero overflow) and full colspan/rowspan awareness.
+     *
+     * @param  list<array{isHeader: bool, cells: list<DOMElement>}>  $rows
+     * @return list<int>
+     */
+    private static function computeTableColumnWidths(array $rows, int $maxCols, int $totalTwips): array
+    {
+        if ($maxCols <= 1) {
+            return [$totalTwips];
         }
 
-        return $para;
+        $maxLen = array_fill(0, $maxCols, 0);
+        $headerLen = array_fill(0, $maxCols, 0);
+        $headerText = array_fill(0, $maxCols, '');
+        $spanFloor = array_fill(0, $maxCols, 0);
+        $activeRowSpans = array_fill(0, $maxCols, 0);
+
+        foreach ($rows as $rowIndex => $rowMeta) {
+            $isHeaderRow = $rowMeta['isHeader'] || ($rowIndex === 0 && self::rowIsAllTh($rowMeta['cells']));
+            $domCells = $rowMeta['cells'];
+            $domIdx = 0;
+            $colCursor = 0;
+
+            while ($colCursor < $maxCols) {
+                if ($activeRowSpans[$colCursor] > 0) {
+                    $activeRowSpans[$colCursor]--;
+                    $colCursor++;
+
+                    continue;
+                }
+
+                if (! isset($domCells[$domIdx])) {
+                    $colCursor++;
+
+                    continue;
+                }
+
+                $domCell = $domCells[$domIdx++];
+                $colSpan = min(self::MAX_TABLE_SPAN, max(1, (int) ($domCell->getAttribute('colspan') ?: 1)));
+                $colSpan = min($colSpan, $maxCols - $colCursor);
+                $rowSpan = min(self::MAX_TABLE_SPAN, max(1, (int) ($domCell->getAttribute('rowspan') ?: 1)));
+
+                $text = trim(preg_replace('/\s+/u', ' ', $domCell->textContent) ?? '');
+                $len = mb_strlen($text, 'UTF-8');
+
+                if ($colSpan === 1) {
+                    $maxLen[$colCursor] = max($maxLen[$colCursor], $len);
+                    if ($isHeaderRow || strtolower($domCell->tagName) === 'th') {
+                        if ($headerText[$colCursor] === '') {
+                            $headerText[$colCursor] = mb_strtolower($text, 'UTF-8');
+                        }
+                        $headerLen[$colCursor] = max($headerLen[$colCursor], $len);
+                    }
+                } else {
+                    $perCol = (int) ceil($len / $colSpan);
+                    for ($i = 0; $i < $colSpan; $i++) {
+                        $spanFloor[$colCursor + $i] = max($spanFloor[$colCursor + $i], $perCol);
+                    }
+                }
+
+                if ($rowSpan > 1) {
+                    for ($i = 0; $i < $colSpan; $i++) {
+                        $activeRowSpans[$colCursor + $i] = $rowSpan - 1;
+                    }
+                }
+
+                $colCursor += $colSpan;
+            }
+        }
+
+        $shortHeaders = ['no', 'no.', '#', '%', 'kode', 'jml', 'qty', 'id', 'status'];
+        $weights = [];
+        $minFractions = [];
+
+        for ($c = 0; $c < $maxCols; $c++) {
+            $effLen = $maxLen[$c] > 0 ? $maxLen[$c] : max(1, $spanFloor[$c]);
+            $isCompactCol = ($effLen <= 8 && ($headerLen[$c] <= 6 || in_array($headerText[$c], $shortHeaders, true)));
+
+            if ($isCompactCol) {
+                $weights[$c] = max(1.0, sqrt((float) min(12, max(2, $effLen))) * 0.75);
+                $minFractions[$c] = min(0.07, 0.5 / $maxCols);
+            } else {
+                // Smooth square-root scaling prevents a very long prose column from crushing sibling columns
+                $clamped = min(140, max(6, $effLen));
+                $weights[$c] = sqrt((float) $clamped) + ($headerLen[$c] > 0 ? sqrt((float) min(30, $headerLen[$c])) * 0.25 : 0.0);
+                $minFractions[$c] = min(0.11, 0.75 / $maxCols);
+            }
+        }
+
+        $totalWeight = array_sum($weights);
+        if ($totalWeight <= 0.0) {
+            $base = (int) floor($totalTwips / $maxCols);
+            $colTwips = array_fill(0, $maxCols, $base);
+            $colTwips[$maxCols - 1] += $totalTwips - ($base * $maxCols);
+
+            return $colTwips;
+        }
+
+        // Apply floor fractions, then normalize so all fractions sum to exactly 1.0
+        $fractions = [];
+        for ($c = 0; $c < $maxCols; $c++) {
+            $fractions[$c] = max($minFractions[$c], $weights[$c] / $totalWeight);
+        }
+
+        $fractionSum = array_sum($fractions);
+        $colTwips = [];
+        $widestIdx = 0;
+        $widestVal = -1;
+
+        for ($c = 0; $c < $maxCols; $c++) {
+            $twip = max(360, (int) round(($fractions[$c] / $fractionSum) * $totalTwips));
+            $colTwips[$c] = $twip;
+            if ($twip > $widestVal) {
+                $widestVal = $twip;
+                $widestIdx = $c;
+            }
+        }
+
+        $diff = $totalTwips - array_sum($colTwips);
+        if ($diff !== 0) {
+            // Adjust widest column so total sum matches $totalTwips exactly (zero overflow)
+            if ($colTwips[$widestIdx] + $diff >= 360) {
+                $colTwips[$widestIdx] += $diff;
+            } else {
+                $colTwips[$maxCols - 1] += $diff;
+            }
+        }
+
+        return $colTwips;
     }
 
     /**

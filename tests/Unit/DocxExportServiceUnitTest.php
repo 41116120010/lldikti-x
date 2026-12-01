@@ -232,4 +232,98 @@ class DocxExportServiceUnitTest extends BaseTestCase
         $this->assertSame('table', $segments[1]['type']);
         $this->assertSame('prose', $segments[2]['type']);
     }
+
+    public function test_docx_xml_normalizer_enforces_ooxml_ordering_and_compatibility_defaults(): void
+    {
+        $docXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            .'<w:body>'
+            .'<w:tbl>'
+            .'<w:tblGrid><w:gridCol w:w="4000" w:type="dxa"/><w:gridCol w:w="5071" w:type="dxa"/></w:tblGrid>'
+            .'<w:tr><w:tc><w:p><w:pPr><w:jc w:val="end"/></w:pPr><w:r><w:t>Sel</w:t></w:r></w:p></w:tc></w:tr>'
+            .'<w:tblPr><w:tblW w:w="9071" w:type="dxa"/><w:jc w:val="start"/></w:tblPr>'
+            .'</w:tbl>'
+            .'<w:sectPr>'
+            .'<w:titlePg/>'
+            .'<w:cols w:space="708"/>'
+            .'<w:pgMar w:top="850" w:right="1134" w:bottom="850" w:left="1701"/>'
+            .'<w:pgSz w:w="11906" w:h="16838"/>'
+            .'<w:headerReference w:type="default" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/>'
+            .'</w:sectPr>'
+            .'</w:body>'
+            .'</w:document>';
+
+        $settingsXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            .'<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="12"/></w:compat>'
+            .'</w:settings>';
+
+        $stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            .'<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>';
+
+        $tmpZip = tempnam(sys_get_temp_dir(), 'norm_test_');
+        $this->assertIsString($tmpZip);
+
+        try {
+            $zip = new \ZipArchive();
+            $this->assertTrue($zip->open($tmpZip, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) === true);
+            $zip->addFromString('word/document.xml', $docXml);
+            $zip->addFromString('word/settings.xml', $settingsXml);
+            $zip->addFromString('word/styles.xml', $stylesXml);
+            $zip->close();
+
+            $normalizedBytes = \App\Support\DocxXmlNormalizer::normalize((string) file_get_contents($tmpZip));
+            file_put_contents($tmpZip, $normalizedBytes);
+
+            $outZip = new \ZipArchive();
+            $this->assertTrue($outZip->open($tmpZip) === true);
+            $outDoc = (string) $outZip->getFromName('word/document.xml');
+            $outSettings = (string) $outZip->getFromName('word/settings.xml');
+            $outStyles = (string) $outZip->getFromName('word/styles.xml');
+            $outZip->close();
+
+            // 1. tblPr before tblGrid and tr; no w:type on gridCol; jc start/end mapped
+            $docDom = new \DOMDocument();
+            $this->assertTrue($docDom->loadXML($outDoc));
+            $tbl = $docDom->getElementsByTagName('tbl')->item(0);
+            $this->assertInstanceOf(\DOMElement::class, $tbl);
+            $tblChildren = array_values(array_map(
+                static fn (\DOMNode $n): string => $n->localName,
+                array_filter(iterator_to_array($tbl->childNodes), static fn (\DOMNode $n): bool => $n instanceof \DOMElement)
+            ));
+            $this->assertSame(['tblPr', 'tblGrid', 'tr'], $tblChildren);
+
+            foreach ($docDom->getElementsByTagName('gridCol') as $col) {
+                $this->assertFalse($col->hasAttribute('w:type'));
+                $this->assertFalse($col->hasAttributeNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'type'));
+            }
+
+            $sectPr = $docDom->getElementsByTagName('sectPr')->item(0);
+            $this->assertInstanceOf(\DOMElement::class, $sectPr);
+            $sectChildren = array_values(array_map(
+                static fn (\DOMNode $n): string => $n->localName,
+                array_filter(iterator_to_array($sectPr->childNodes), static fn (\DOMNode $n): bool => $n instanceof \DOMElement)
+            ));
+            $this->assertSame(['headerReference', 'pgSz', 'pgMar', 'cols', 'titlePg'], $sectChildren);
+
+            $jcVals = [];
+            foreach ($docDom->getElementsByTagName('jc') as $jc) {
+                $jcVals[] = $jc->getAttributeNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'val') ?: $jc->getAttribute('w:val');
+            }
+            $this->assertSame(['left', 'right'], $jcVals);
+
+            // 2. settings compatibilityMode = 15
+            $this->assertMatchesRegularExpression('/compatibilityMode[^>]*w:val="15"/', $outSettings);
+
+            // 3. styles.xml has id-ID docDefaults + Normal Arial 12pt 1.15 auto
+            $this->assertStringContainsString('<w:lang w:val="id-ID"/>', $outStyles);
+            $this->assertStringContainsString('w:styleId="Normal"', $outStyles);
+            $this->assertStringContainsString('w:ascii="Arial"', $outStyles);
+            $this->assertStringContainsString('<w:sz w:val="24"/>', $outStyles);
+            $this->assertStringContainsString('w:line="276"', $outStyles);
+            $this->assertStringContainsString('w:lineRule="auto"', $outStyles);
+        } finally {
+            @unlink($tmpZip);
+        }
+    }
 }

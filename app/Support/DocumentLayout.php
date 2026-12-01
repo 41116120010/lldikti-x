@@ -35,6 +35,12 @@ final class DocumentLayout
 
     public const TOP_MARGIN_CM = 1.0;
 
+    public const DOCX_TOP_MARGIN_CM = 1.5;
+
+    public const DOCX_LETTER_TOP_MARGIN_CM = 1.8;
+
+    public const DOCX_LETTER_HEADER_HEIGHT_TWIPS = 567;
+
     public const RIGHT_MARGIN_CM = 2.0;
 
     public const BOTTOM_MARGIN_CM = 2.5;
@@ -129,6 +135,16 @@ final class DocumentLayout
     public const KOP_LOGO_WIDTH_PT = 104.0;
 
     public const KOP_LOGO_HEIGHT_PT = 111.0;
+
+    public const DOCX_KOP_LOGO_COL_TWIPS = 1480;
+
+    public const DOCX_KOP_LOGO_WIDTH_PT = 68.0;
+
+    public const DOCX_KOP_LOGO_HEIGHT_PT = 74.0;
+
+    public const DOCX_KOP_AGENCY_SIZE_PT = 13.5;
+
+    public const DOCX_KOP_ADDRESS_SIZE_PT = 11.0;
 
     /**
      * Ministry line: 16 pt, regular weight. It is the largest line but is NOT

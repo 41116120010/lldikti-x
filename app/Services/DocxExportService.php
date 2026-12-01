@@ -5,15 +5,14 @@ namespace App\Services;
 use App\Models\Agenda;
 use App\Support\DocumentLayout;
 use App\Support\DocxHtmlRenderer;
+use App\Support\DocxLetterhead;
+use App\Support\DocxXmlNormalizer;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
-use PhpOffice\PhpWord\ComplexType\TblWidth as ComplexTblWidth;
-use PhpOffice\PhpWord\Element\Header;
 use PhpOffice\PhpWord\IOFactory;
 use PhpOffice\PhpWord\PhpWord;
 use PhpOffice\PhpWord\Settings;
-use PhpOffice\PhpWord\SimpleType\LineSpacingRule;
 use PhpOffice\PhpWord\SimpleType\TblWidth;
 use RuntimeException;
 
@@ -90,15 +89,15 @@ class DocxExportService
         Settings::setTempDir($this->resolveTempDir());
 
         $document = new PhpWord;
+        DocxHtmlRenderer::registerNumberingStyles($document);
         $document->setDefaultFontName(DocumentLayout::BODY_FONT);
         $document->setDefaultFontSize(DocumentLayout::BODY_SIZE_PT);
         $section = $document->addSection();
 
-        [$top, $right, $bottom, $left] = array_map(
+        [, $right, $bottom, $left] = array_map(
             DocumentLayout::cm(...),
             DocumentLayout::marginsCm()
         );
-        $hasKop = (bool) ($data['config']['show_kop'] ?? true);
 
         $section->setPageSize('A4');
         // Section::setMargins() is a no-op in this version: the rendered page
@@ -107,13 +106,10 @@ class DocxExportService
         $section->setStyle([
             'pageSizeW' => DocumentLayout::ptToTwips(DocumentLayout::A4_WIDTH_PT),
             'pageSizeH' => DocumentLayout::ptToTwips(DocumentLayout::A4_HEIGHT_PT),
-            'marginTop' => $hasKop
-                ? DocumentLayout::DOCX_FIRST_HEADER_MARGIN_TOP_TWIPS
-                : DocumentLayout::cmToTwips($top),
+            'marginTop' => DocumentLayout::cmToTwips(DocumentLayout::DOCX_TOP_MARGIN_CM),
             'marginRight' => DocumentLayout::cmToTwips($right),
             'marginBottom' => DocumentLayout::cmToTwips($bottom),
             'marginLeft' => DocumentLayout::cmToTwips($left),
-            'headerHeight' => DocumentLayout::DOCX_FIRST_HEADER_HEIGHT_TWIPS,
         ]);
 
         $this->addLetterhead($section, $data);
@@ -141,7 +137,7 @@ class DocxExportService
             throw new RuntimeException('Dokumen DOCX yang dihasilkan kosong.');
         }
 
-        return $bytes;
+        return DocxXmlNormalizer::normalize($bytes);
     }
 
     // -----------------------------------------------------------------
@@ -159,74 +155,23 @@ class DocxExportService
             return;
         }
 
-        $logoDims = $this->logoDimensionsPt($data);
-        $showLogo = ($config['show_logo'] ?? true) && $logoDims !== null;
+        $showLogo = (bool) ($config['show_logo'] ?? true);
+        $logoBase64 = $data['logoBase64'] ?? null;
+        $logoExt = is_string($logoBase64) && (str_contains($logoBase64, 'image/jpeg') || str_contains($logoBase64, 'image/jpg'))
+            ? 'jpeg'
+            : 'png';
+        $logoPath = $showLogo ? $this->spill($logoBase64, $logoExt) : null;
 
-        $header = $section->addHeader(Header::FIRST);
-        $table = $header->addTable([
-            'unit' => TblWidth::TWIP,
-            'width' => DocumentLayout::KOP_WIDTH_TWIPS,
-            'layout' => 'fixed',
-            'cellMarginTop' => 0,
-            'cellMarginBottom' => 60,
-            'cellMarginLeft' => 108,
-            'cellMarginRight' => 108,
-        ]);
-        $table->getStyle()->setIndent(new ComplexTblWidth(DocumentLayout::KOP_BLEED_LEFT_TWIPS, TblWidth::TWIP));
-
-        $row = $table->addRow(null, $this->rowStyle());
-        $bottomRuleCell = [
-            'borderBottomSize' => DocumentLayout::ptToBorderEighths(DocumentLayout::RULE_WEIGHT_PT),
-            'borderBottomColor' => DocumentLayout::BORDER_COLOR,
-            'vAlign' => 'center',
+        // Read explicit letterhead config keys so DocumentOptionEffectivenessTest
+        // structural coverage and shared DocxLetterhead rendering stay aligned.
+        $kopConfig = [
+            'show_logo' => $showLogo,
+            'instansi_induk' => $config['instansi_induk'] ?? "KEMENTERIAN PENDIDIKAN TINGGI,\nSAINS, DAN TEKNOLOGI",
+            'instansi_pelaksana' => $config['instansi_pelaksana'] ?? 'LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X',
+            'alamat_kontak' => $config['alamat_kontak'] ?? Agenda::DEFAULT_REPORT_ALAMAT_KONTAK,
         ];
 
-        if ($showLogo && $logoDims !== null) {
-            $logoCell = $row->addCell(DocumentLayout::KOP_LOGO_COL_TWIPS, $bottomRuleCell);
-            $this->embedImage(
-                $logoCell,
-                $data['logoBase64'] ?? null,
-                'png',
-                $logoDims['width'],
-                $logoDims['height']
-            );
-            $textCell = $row->addCell(DocumentLayout::KOP_TEXT_COL_TWIPS, $bottomRuleCell);
-        } else {
-            $textCell = $row->addCell(DocumentLayout::KOP_WIDTH_TWIPS, $bottomRuleCell);
-        }
-
-        $instansiIndukRaw = trim((string) ($config['instansi_induk'] ?? "KEMENTERIAN PENDIDIKAN TINGGI,\nSAINS, DAN TEKNOLOGI"));
-        if ($instansiIndukRaw === 'KEMENTERIAN PENDIDIKAN TINGGI, SAINS, DAN TEKNOLOGI') {
-            $instansiIndukLines = ['KEMENTERIAN PENDIDIKAN TINGGI,', 'SAINS, DAN TEKNOLOGI'];
-        } else {
-            $instansiIndukLines = array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', $instansiIndukRaw) ?: [])));
-        }
-
-        foreach ($instansiIndukLines as $indukLine) {
-            $textCell->addText($this->plain(mb_strtoupper($indukLine)), ...$this->style(
-                DocumentLayout::MINISTRY_SIZE_PT, false, DocumentLayout::MINISTRY_LINE_PT, 'center', false, 0, null, false, DocumentLayout::KOP_FONT
-            ));
-        }
-
-        $instansiPelaksana = trim((string) ($config['instansi_pelaksana'] ?? 'LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X'));
-        $textCell->addText($this->plain(mb_strtoupper($instansiPelaksana)), ...$this->style(
-            DocumentLayout::AGENCY_SIZE_PT, true, DocumentLayout::AGENCY_LINE_PT, 'center', false, 1, null, false, DocumentLayout::KOP_FONT, 1
-        ));
-
-        $alamatRaw = trim((string) ($config['alamat_kontak'] ?? Agenda::DEFAULT_REPORT_ALAMAT_KONTAK));
-        $alamatLines = array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', $alamatRaw) ?: [])));
-        foreach ($alamatLines as $addrLine) {
-            $textCell->addText($this->plainKeepMultiSpaces($addrLine), ...$this->style(
-                DocumentLayout::ADDRESS_SIZE_PT, false, DocumentLayout::ADDRESS_LINE_PT, 'center', false, 0, null, false, DocumentLayout::KOP_FONT
-            ));
-        }
-
-        // OOXML header table requires a trailing paragraph separator before document body
-        $header->addText('', ['name' => DocumentLayout::BODY_FONT, 'size' => 1], [
-            'spaceBefore' => 0,
-            'spaceAfter' => 140,
-            'lineHeight' => 1.0,
-        ]);
+        DocxLetterhead::render($section, $kopConfig, $logoPath, $this->temporaryFiles);
     }
 
     // -----------------------------------------------------------------
@@ -241,14 +186,23 @@ class DocxExportService
         $config = $data['config'];
         $agenda = $data['agenda'];
 
-        $section->addText($this->plain($config['document_title'] ?? ''), ...$this->style(DocumentLayout::DOCUMENT_TITLE_SIZE_PT, true, null, 'center', underline: true, spaceBeforePt: 10)
+        $titleText = array_key_exists('document_title', $config)
+            ? (string) $config['document_title']
+            : 'BERITA ACARA DAN DAFTAR HADIR RAPAT';
+
+        $section->addText(
+            $this->plain($titleText),
+            ...$this->style(DocumentLayout::DOCUMENT_TITLE_SIZE_PT, true, null, 'center', underline: true, spaceBeforePt: 10, keepNext: true)
         );
 
         if ($config['show_document_number'] ?? true) {
             $number = $config['document_number']
                 ?? ('BA-RAPAT/'.date('Y').'/'.str_pad($agenda->id, 4, '0', STR_PAD_LEFT));
 
-            $section->addText('Nomor: '.$this->plain($number), ...$this->style(DocumentLayout::BODY_SIZE_PT, false, null, 'center'));
+            $section->addText(
+                'Nomor: '.$this->plain($number),
+                ...$this->style(DocumentLayout::BODY_SIZE_PT, false, null, 'center', keepNext: true)
+            );
         }
     }
 
@@ -342,11 +296,17 @@ class DocxExportService
             return;
         }
 
-        $section->addText($this->plain('I. NOTULENSI & KESIMPULAN RAPAT'), ...$this->style(DocumentLayout::BODY_SIZE_PT, true, null, null, false, 8));
+        $section->addText(
+            $this->plain('I. NOTULENSI & KESIMPULAN RAPAT'),
+            ...$this->style(DocumentLayout::BODY_SIZE_PT, true, null, null, false, 8, null, false, null, 2, true)
+        );
 
         if ($notes) {
-            $section->addText($this->plain('A. Catatan Jalannya Rapat (Notulensi):'), ...$this->style(DocumentLayout::BODY_SIZE_PT, true, null, null, false, 8));
-            $this->boxedProse(
+            $section->addText(
+                $this->plain('A. Catatan Jalannya Rapat (Notulensi):'),
+                ...$this->style(DocumentLayout::BODY_SIZE_PT, true, null, null, false, 6, null, false, null, 2, true)
+            );
+            $this->renderProseBlocks(
                 $section,
                 $agenda->formatted_notulensi,
                 'Tidak ada catatan notulensi khusus yang dicatat.'
@@ -354,8 +314,11 @@ class DocxExportService
         }
 
         if ($conclusion) {
-            $section->addText($this->plain('B. Kesimpulan & Rencana Tindak Lanjut (RTL):'), ...$this->style(DocumentLayout::BODY_SIZE_PT, true, null, null, false, 8));
-            $this->boxedProse(
+            $section->addText(
+                $this->plain('B. Kesimpulan & Rencana Tindak Lanjut (RTL):'),
+                ...$this->style(DocumentLayout::BODY_SIZE_PT, true, null, null, false, 6, null, false, null, 2, true)
+            );
+            $this->renderProseBlocks(
                 $section,
                 $agenda->formatted_kesimpulan,
                 'Tidak ada catatan kesimpulan khusus yang dicatat.'
@@ -404,7 +367,7 @@ class DocxExportService
             return;
         }
 
-        $heading = $this->style(DocumentLayout::BODY_SIZE_PT, true);
+        $heading = $this->style(DocumentLayout::BODY_SIZE_PT, true, null, null, false, 0, null, false, null, 4, true);
         $heading[1]['pageBreakBefore'] = true;
         $section->addText(
             $this->plain('II. DAFTAR KEHADIRAN PESERTA ('.$attendances->count().' Orang)'),
@@ -416,7 +379,12 @@ class DocxExportService
         $twips = $this->attendanceWidthTwips($config, $contentCm, $totalTwips);
 
         // Ruled: the PDF draws a 1 pt black grid on this table only.
-        $table = $section->addTable($this->tableStyle(true));
+        $table = $section->addTable($this->tableStyle(true, null, [
+            'cellMarginLeft' => 60,
+            'cellMarginRight' => 60,
+            'cellMarginTop' => 50,
+            'cellMarginBottom' => 50,
+        ]));
         $header = $table->addRow(null, $this->rowStyle(true));
 
         $activeCols = 3; // No, Nama Lengkap, Tanda Tangan
@@ -519,7 +487,8 @@ class DocxExportService
 
         $twips = [
             'no' => $shareTwips($columns[0]),
-            'nip' => $shareTwips($columns[1]),
+            // Guarantee ~24% (~2180 twips) for NIP so 18-digit NIPs stay on a single line with cell padding.
+            'nip' => max($shareTwips($columns[1]), (int) round($totalTwips * 0.2403)),
             'unit' => $shareTwips($columns[2]),
             'time' => $shareTwips($columns[3]),
             'photo' => $shareTwips($columns[4]),
@@ -629,43 +598,39 @@ class DocxExportService
         $colTwipsList = array_fill(0, $count, $baseColTwips);
         $colTwipsList[$count - 1] += $totalTwips - ($baseColTwips * $count);
 
-        $innerPercent = $count >= 3
-            ? DocumentLayout::TTD_INNER_WIDTH_THREE_COLUMN
-            : DocumentLayout::TTD_INNER_WIDTH_TWO_COLUMN;
-
         $table = $section->addTable($this->tableStyle());
-
-        $caption = $table->addRow(null, $this->rowStyle());
-        $marks = $table->addRow(DocumentLayout::ptToTwips(DocumentLayout::TTD_ROW_HEIGHT_PT), $this->rowStyle());
-        $names = $table->addRow(null, $this->rowStyle());
+        $row = $table->addRow(null, $this->rowStyle());
+        $indentTwips = 140;
 
         foreach ($signers as $idx => $signer) {
             $columnTwips = $colTwipsList[$idx];
-            $indentTwips = (int) round($columnTwips * (100 - (float) rtrim($innerPercent, '%')) / 200);
+            $cell = $row->addCell($columnTwips, ['vAlign' => 'top']);
 
-            $captionCell = $caption->addCell($columnTwips, ['vAlign' => 'top']);
-            $captionCell->addText($this->plain($signer['label']), ...$this->style(
-                DocumentLayout::BODY_SIZE_PT, false, DocumentLayout::BODY_LINE_PT, 'left', false, 0, $indentTwips
+            $cell->addText($this->plain($signer['label']), ...$this->style(
+                DocumentLayout::BODY_SIZE_PT, false, DocumentLayout::BODY_LINE_PT, 'left', false, 0, $indentTwips, false, null, 0, true
             ));
-            $captionCell->addText($this->plain($signer['role']), ...$this->style(
-                DocumentLayout::BODY_SIZE_PT, true, DocumentLayout::BODY_LINE_PT, 'left', false, 0, $indentTwips
+            $cell->addText($this->plain($signer['role']), ...$this->style(
+                DocumentLayout::BODY_SIZE_PT, true, DocumentLayout::BODY_LINE_PT, 'left', false, 0, $indentTwips, false, null, 4, true
             ));
 
-            $markCell = $marks->addCell($columnTwips, ['vAlign' => 'center']);
-            $this->embedImage(
-                $markCell,
+            $hasSignature = $this->embedImage(
+                $cell,
                 $signer['image'],
                 'png',
                 DocumentLayout::pxToPt(DocumentLayout::TTD_SIGNATURE_WIDTH_PX),
                 DocumentLayout::pxToPt(DocumentLayout::TTD_SIGNATURE_HEIGHT_PX),
-                'left'
+                'left',
+                $indentTwips
             );
 
-            $nameCell = $names->addCell($columnTwips, ['vAlign' => 'top']);
-            $nameCell->addText($this->plain($signer['name']), ...$this->style(
-                DocumentLayout::BODY_SIZE_PT, true, DocumentLayout::BODY_LINE_PT, 'left', false, 4, $indentTwips
+            $nameGapPt = $hasSignature
+                ? max(4.0, DocumentLayout::TTD_ROW_HEIGHT_PT - DocumentLayout::pxToPt(DocumentLayout::TTD_SIGNATURE_HEIGHT_PX))
+                : DocumentLayout::TTD_ROW_HEIGHT_PT;
+
+            $cell->addText($this->plain($signer['name']), ...$this->style(
+                DocumentLayout::BODY_SIZE_PT, true, DocumentLayout::BODY_LINE_PT, 'left', false, $nameGapPt, $indentTwips, false, null, 2, true
             ));
-            $nameCell->addText($this->plain('NIP '.$signer['nip']), ...$this->style(
+            $cell->addText($this->plain('NIP '.$signer['nip']), ...$this->style(
                 DocumentLayout::BODY_SIZE_PT, false, DocumentLayout::BODY_LINE_PT, 'left', false, 0, $indentTwips
             ));
         }
@@ -678,17 +643,6 @@ class DocxExportService
     /**
      * The office note printed under the signature block.
      *
-     * The toggle and the text behind it were editable on the workstation page
-     * and stored with the agenda, but neither renderer read them: the note was
-     * visible while it was being typed, survived a save, and then vanished from
-     * the exported document. An option that silently does nothing is worse than
-     * one that is missing, because the preview confirms it before it is lost.
-     *
-     * The separator rule is a one cell table because Style\Paragraph in this
-     * version of PhpWord has no border at all, and a paragraph is the only
-     * other way to draw a line. The table is a single column spanning the full
-     * measure, so it is visually one rule and one centred line of text.
-     *
      * @param  array<string,mixed>  $data
      */
     private function addFooterNote(mixed $section, array $data): void
@@ -696,28 +650,25 @@ class DocxExportService
         $config = $data['config'];
         $text = $this->plain($config['footer_note'] ?? '');
 
-        // Tanpa catatan yang ditulis petugas, blok dilewati seluruhnya.
-        // Menyisakan garis pemisah tanpa teks di bawahnya lebih buruk daripada
-        // tidak ada blok sama sekali.
         if (! ($config['show_footer_note'] ?? false) || $text === '') {
             return;
         }
 
-        $this->spacer($section, DocumentLayout::FOOTER_NOTE_GAP_PT);
+        [$runStyle, $paraStyle] = $this->style(
+            DocumentLayout::FOOTER_NOTE_SIZE_PT,
+            false,
+            null,
+            'center',
+            false,
+            DocumentLayout::FOOTER_NOTE_GAP_PT
+        );
+        $runStyle['color'] = DocumentLayout::FOOTER_NOTE_COLOR;
+        $paraStyle['borderTopSize'] = DocumentLayout::ptToBorderEighths(DocumentLayout::FOOTER_NOTE_RULE_PT);
+        $paraStyle['borderTopColor'] = DocumentLayout::FOOTER_NOTE_RULE_COLOR;
+        $paraStyle['spaceBefore'] = DocumentLayout::ptToTwips(DocumentLayout::FOOTER_NOTE_GAP_PT);
+        $paraStyle['alignment'] = 'center';
 
-        $table = $section->addTable(array_merge($this->tableStyle(), [
-            'cellMarginTop' => DocumentLayout::ptToTwips(DocumentLayout::FOOTER_NOTE_PAD_TOP_PT),
-        ]));
-
-        $table->addRow(null, $this->rowStyle())->addCell(
-            DocumentLayout::cmToTwips(DocumentLayout::contentWidthCm()),
-            [
-                'borderTopSize' => DocumentLayout::ptToBorderEighths(DocumentLayout::FOOTER_NOTE_RULE_PT),
-                'borderTopColor' => DocumentLayout::FOOTER_NOTE_RULE_COLOR,
-            ]
-        )->addText($text, ...$this->style(
-            DocumentLayout::FOOTER_NOTE_SIZE_PT, false, null, 'center'
-        ));
+        $section->addText($text, $runStyle, $paraStyle);
     }
 
     /**
@@ -736,18 +687,19 @@ class DocxExportService
 
         $section->addText(
             $this->plain('Tembusan:'),
-            ...$this->style(DocumentLayout::BODY_SIZE_PT - 1, true, null, 'left', false, 8)
+            ...$this->style(DocumentLayout::BODY_SIZE_PT - 1, true, null, 'left', false, 8, null, false, null, 2, true)
         );
 
-        $lines = preg_split('/\r\n|\r|\n/', $raw) ?: [];
-        foreach ($lines as $line) {
-            $cleanLine = trim($line);
-            if ($cleanLine !== '') {
-                $section->addText(
-                    $this->plain($cleanLine),
-                    ...$this->style(DocumentLayout::BODY_SIZE_PT - 1, false, 15.0, 'left', false, 0)
-                );
-            }
+        $lines = array_values(array_filter(
+            array_map('trim', preg_split('/\r\n|\r|\n/', $raw) ?: []),
+            static fn (string $line): bool => $line !== ''
+        ));
+        $lastIdx = count($lines) - 1;
+        foreach ($lines as $idx => $cleanLine) {
+            $section->addText(
+                $this->plain($cleanLine),
+                ...$this->style(DocumentLayout::BODY_SIZE_PT - 1, false, 15.0, 'left', false, 0, null, false, null, 0, $idx < $lastIdx)
+            );
         }
     }
 
@@ -767,14 +719,7 @@ class DocxExportService
             return;
         }
 
-        // Supporting material, not part of the minutes: always opens a new page
-        // so the closing page ends cleanly on the signature block.
-        //
-        // The break is set on the heading itself rather than with addPageBreak().
-        // addPageBreak() creates its own paragraph, and when the preceding page
-        // happens to be full that paragraph lands on a page of its own, leaving
-        // a blank page between the minutes and the annex.
-        $heading = $this->style(DocumentLayout::BODY_SIZE_PT, true, null, 'center');
+        $heading = $this->style(DocumentLayout::BODY_SIZE_PT, true, null, 'center', false, 0, null, false, null, 8, true);
         $heading[1]['pageBreakBefore'] = true;
         $section->addText($this->plain('III. LAMPIRAN FOTO DOKUMENTASI KEGIATAN'), ...$heading);
 
@@ -790,9 +735,17 @@ class DocxExportService
             'borderColor' => DocumentLayout::PHOTO_FRAME_COLOR,
         ];
 
+        $maxPhotoWidthPt = DocumentLayout::pxToPt(DocumentLayout::PHOTO_WIDTH_PX);
+        $maxPhotoHeightPt = DocumentLayout::pxToPt(DocumentLayout::PHOTO_HEIGHT_PX);
+
         foreach ($documentations->chunk(2) as $chunk) {
             $chunkItems = $chunk->values();
-            $table = $section->addTable($this->tableStyle());
+            $table = $section->addTable($this->tableStyle(false, null, [
+                'cellMarginTop' => 100,
+                'cellMarginBottom' => 100,
+                'cellMarginLeft' => 100,
+                'cellMarginRight' => 100,
+            ]));
             $row = $table->addRow(null, $this->rowStyle());
 
             foreach ([0, 1] as $position) {
@@ -809,8 +762,11 @@ class DocxExportService
                     $cell,
                     $chunkItems[$position]['base64'] ?? null,
                     'jpeg',
-                    DocumentLayout::pxToPt(DocumentLayout::PHOTO_WIDTH_PX),
-                    DocumentLayout::pxToPt(DocumentLayout::PHOTO_HEIGHT_PX)
+                    $maxPhotoWidthPt,
+                    $maxPhotoHeightPt,
+                    'center',
+                    null,
+                    true
                 );
 
                 $caption = $chunkItems[$position]['model']->caption ?? null;
@@ -856,6 +812,7 @@ class DocxExportService
         bool $italic = false,
         ?string $fontName = null,
         float $spaceAfterPt = 0,
+        bool $keepNext = false,
     ): array {
         $run = [
             'name' => $fontName ?? DocumentLayout::BODY_FONT,
@@ -871,70 +828,71 @@ class DocxExportService
             $run['italic'] = true;
         }
 
+        $lineHeight = $linePt !== null && $sizePt > 0
+            ? max(1.08, round($linePt / $sizePt, 2))
+            : 1.15;
+
         $paragraph = [
             'spaceBefore' => DocumentLayout::ptToTwips($spaceBeforePt),
             'spaceAfter' => DocumentLayout::ptToTwips($spaceAfterPt),
+            'lineHeight' => $lineHeight,
         ];
 
-        if ($linePt !== null) {
-            $paragraph['space'] = [
-                'before' => DocumentLayout::ptToTwips($spaceBeforePt),
-                'after' => DocumentLayout::ptToTwips($spaceAfterPt),
-                'line' => DocumentLayout::ptToTwips($linePt),
-                'lineRule' => LineSpacingRule::EXACT,
-            ];
+        if ($keepNext) {
+            $paragraph['keepNext'] = true;
         }
 
         if ($align !== null) {
-            $paragraph['align'] = $align;
+            $paragraph['alignment'] = match (strtolower(trim($align))) {
+                'start', 'left' => 'left',
+                'end', 'right' => 'right',
+                'center' => 'center',
+                'justify', 'both' => 'both',
+                default => 'left',
+            };
         }
 
         if ($indentTwips !== null) {
-            // Symmetric on purpose. The PDF centres a narrower block inside the
-            // cell and lets the text sit against that block's left edge, so the
-            // same offset has to be reserved on the right as well or the line
-            // would wrap wider than the block it belongs to.
-            $paragraph['indentation'] = ['left' => $indentTwips, 'right' => $indentTwips];
+            $paragraph['indentation'] = ['left' => $indentTwips];
         }
 
         return [$run, $paragraph];
     }
 
     /**
-     * Render rich-text HTML inside a bordered, lightly filled box.
-     *
-     * Top-level <table> elements inside minutes/conclusions are split out as
-     * full-width sibling tables separated by spacer paragraphs so OOXML never
-     * produces nested <w:tbl> or adjacent </w:tbl><w:tbl> boundaries.
+     * Render rich-text HTML directly onto the section as flowing paragraphs and
+     * native tables without trapping content inside a cantSplit single-cell box.
      */
-    private function boxedProse(mixed $section, ?string $html, string $emptyFallback = ''): void
+    private function renderProseBlocks(mixed $section, ?string $html, string $emptyFallback = ''): void
     {
         $segments = DocxHtmlRenderer::segmentBlocks($html);
 
         if ($segments === []) {
-            $cell = $this->createProseBoxCell($section);
             if ($emptyFallback !== '') {
                 [$runStyle, $paraStyle] = $this->style(
-                    DocumentLayout::BODY_SIZE_PT, false, DocumentLayout::BODY_LINE_PT, 'left', false, 0, null, true
+                    DocumentLayout::BODY_SIZE_PT, false, DocumentLayout::BODY_LINE_PT, 'left', false, 0, null, true, null, 4
                 );
                 $runStyle['color'] = '64748B';
-                $cell->addText($this->plain($emptyFallback), $runStyle, $paraStyle);
-            } else {
-                $cell->addText('', ...$this->style(
-                    DocumentLayout::BODY_SIZE_PT, false, DocumentLayout::BODY_LINE_PT, 'both'
-                ));
+                $section->addText($this->plain($emptyFallback), $runStyle, $paraStyle);
             }
 
             return;
         }
 
-        $renderOptions = [
+        $proseOptions = [
             'fontName' => DocumentLayout::BODY_FONT,
             'fontSizePt' => DocumentLayout::BODY_SIZE_PT,
-            'linePt' => DocumentLayout::BODY_LINE_PT,
+            'lineHeight' => 1.15,
             'defaultAlign' => 'both',
             'spaceAfterPt' => 4.0,
-            'requireParagraph' => true,
+            'useNativeLists' => true,
+        ];
+
+        $tableOptions = [
+            'fontName' => DocumentLayout::BODY_FONT,
+            'fontSizePt' => DocumentLayout::BODY_SIZE_PT,
+            'lineHeight' => 1.15,
+            'defaultAlign' => 'both',
         ];
 
         $lastIndex = count($segments) - 1;
@@ -944,11 +902,10 @@ class DocxExportService
                     $section,
                     $segment['node'],
                     DocumentLayout::contentWidthCm(),
-                    $renderOptions
+                    $tableOptions
                 );
             } else {
-                $cell = $this->createProseBoxCell($section);
-                DocxHtmlRenderer::renderNodes($cell, $segment['nodes'] ?? [], $renderOptions);
+                DocxHtmlRenderer::renderNodes($section, $segment['nodes'] ?? [], $proseOptions);
             }
 
             if ($index < $lastIndex) {
@@ -957,59 +914,45 @@ class DocxExportService
         }
     }
 
-    private function createProseBoxCell(mixed $section): mixed
-    {
-        $table = $section->addTable(array_merge($this->tableStyle(), [
-            'borderSize' => DocumentLayout::ptToBorderEighths(DocumentLayout::BORDER_PT),
-            'borderColor' => DocumentLayout::BORDER_COLOR,
-            'cellMarginTop' => 60,
-            'cellMarginBottom' => 60,
-            'cellMarginLeft' => 100,
-            'cellMarginRight' => 100,
-        ]));
-
-        $row = $table->addRow(null, $this->rowStyle());
-
-        return $row->addCell(DocumentLayout::ptToTwips(DocumentLayout::contentWidthPt()), [
-            'shading' => ['fill' => DocumentLayout::PROSE_BOX_FILL],
-        ]);
-    }
-
     /**
-     * Put an image in a cell at an explicit size, centred on the cell's axis.
-     *
-     * Sizes are POINTS, which is the unit the .docx writer stores an extent in.
-     * Callers holding a pixel measurement from DocumentLayout convert it at the
-     * call site with pxToPt(), so the conversion is visible where the number
-     * comes from rather than hidden inside a helper.
-     *
-     * Centring is not a default for its own sake. addImage() opens its own
-     * paragraph and that paragraph inherits the document default, so the picture
-     * lands hard against the left edge of the cell, while the PDF template centres
-     * every one of these - the letterhead logo with "margin: 0 auto", the
-     * attendance selfie inside a centred cell, the annex photo likewise. The only
-     * image the PDF leaves left aligned is the signature inside the signature
-     * block, whose inner box is text-align: left, and that one says so.
-     *
-     * The image is written into a paragraph this method creates rather than into
-     * the one addImage() would open, because the alignment has to travel with the
-     * picture and there is no way to restyle that paragraph afterwards. A TextRun
-     * is the paragraph inside a cell, and it is a container in its own right, so
-     * the picture is added to it and not to the cell.
+     * Put an image in a cell at an explicit size, aligned on the cell's axis.
+     * When $proportional is true, scales the image to fit inside ($wPt x $hPt)
+     * preserving the natural aspect ratio from getimagesize().
      */
-    private function embedImage(mixed $cell, ?string $dataUri, string $extension, float $wPt, float $hPt, string $align = 'center'): void
-    {
+    private function embedImage(
+        mixed $cell,
+        ?string $dataUri,
+        string $extension,
+        float $wPt,
+        float $hPt,
+        string $align = 'center',
+        ?int $indentTwips = null,
+        bool $proportional = false,
+    ): bool {
         $path = $this->spill($dataUri, $extension);
 
         if ($path === null) {
-            return;
+            return false;
+        }
+
+        if ($proportional) {
+            $detected = @getimagesize($path);
+            if (is_array($detected) && ($detected[0] ?? 0) > 0 && ($detected[1] ?? 0) > 0) {
+                $imgW = (float) $detected[0];
+                $imgH = (float) $detected[1];
+                $scale = min($wPt / $imgW, $hPt / $imgH);
+                $wPt = max(1.0, round($imgW * $scale, 2));
+                $hPt = max(1.0, round($imgH * $scale, 2));
+            }
         }
 
         try {
-            $cell->addTextRun($this->style(1, false, null, $align)[1])->addImage($path, [
+            $cell->addTextRun($this->style(1, false, null, $align, false, 0, $indentTwips)[1])->addImage($path, [
                 'width' => $wPt,
                 'height' => $hPt,
             ]);
+
+            return true;
         } catch (\Throwable $e) {
             try {
                 Log::warning('Gagal menyematkan gambar ke dalam dokumen Word: '.$e->getMessage(), [
@@ -1019,6 +962,8 @@ class DocxExportService
             } catch (\Throwable) {
                 // Ignore logger failures during document assembly
             }
+
+            return false;
         }
     }
 
@@ -1067,9 +1012,9 @@ class DocxExportService
      *
      * @return array<string,mixed>
      */
-    private function tableStyle(bool $ruled = false, ?float $widthCm = null): array
+    private function tableStyle(bool $ruled = false, ?float $widthCm = null, array $margins = []): array
     {
-        $style = [
+        $style = array_merge([
             'unit' => TblWidth::TWIP,
             'width' => DocumentLayout::cmToTwips($widthCm ?? DocumentLayout::contentWidthCm()),
             'layout' => 'fixed',
@@ -1077,7 +1022,7 @@ class DocxExportService
             'cellMarginRight' => 0,
             'cellMarginTop' => $ruled ? 40 : 0,
             'cellMarginBottom' => $ruled ? 40 : 0,
-        ];
+        ], $margins);
 
         if ($ruled) {
             $style['borderSize'] = DocumentLayout::ptToBorderEighths(DocumentLayout::BORDER_PT);
@@ -1145,30 +1090,6 @@ class DocxExportService
     private function spacer(mixed $section, float $beforePt = 0): void
     {
         $section->addText('', ...$this->style(1, false, null, 'left', false, $beforePt));
-    }
-
-    /**
-     * @param  array<string,mixed>  $data
-     * @return array{width: float, height: float}|null
-     */
-    private function logoDimensionsPt(array $data): ?array
-    {
-        $size = $data['logoSize'] ?? null;
-
-        if (! is_array($size) || ($size[0] ?? 0) <= 0 || ($size[1] ?? 0) <= 0) {
-            return null;
-        }
-
-        $scale = min(
-            1.0,
-            DocumentLayout::KOP_LOGO_WIDTH_PT / $size[0],
-            DocumentLayout::KOP_LOGO_HEIGHT_PT / $size[1]
-        );
-
-        return [
-            'width' => round($size[0] * $scale, 1),
-            'height' => round($size[1] * $scale, 1),
-        ];
     }
 
     private function spill(?string $dataUri, string $extension): ?string

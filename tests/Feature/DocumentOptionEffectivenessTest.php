@@ -215,8 +215,8 @@ class DocumentOptionEffectivenessTest extends TestCase
             'Tidak boleh ada gambar tanda tangan saat kedua toggle mati.'
         );
 
-        // The block itself is untouched: same three rows, same names, same NIPs.
-        $this->assertCount(3, $this->docxRows($without));
+        // The block itself is untouched: 1 cantSplit row, same names, same NIPs.
+        $this->assertCount(1, $this->docxRows($without));
         $this->assertStringContainsString($agenda->nama_pimpinan, $without);
         $this->assertStringContainsString($agenda->nama_notulis, $without);
     }

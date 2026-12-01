@@ -598,10 +598,13 @@ class WordEditorMinutesTest extends TestCase
             'Uraian Tindak Lanjut',
             'Integrasi Data',
             'Paragraf penutup sesudah tabel.',
-            '1. Keputusan Satu',
+            'Keputusan Satu',
+            'Keputusan Dua',
         ] as $expectedText) {
             $this->assertStringContainsString($expectedText, $plainDocxText);
         }
+
+        $this->assertStringContainsString('<w:numPr>', $xml);
 
         $this->assertStringContainsString('<w:strike', $xml);
         $this->assertStringContainsString('<w:u ', $xml);

@@ -117,14 +117,162 @@ class WordExportIntegrityTest extends TestCase
     {
         $agenda = Agenda::first();
         $body = $this->docxFor($agenda);
-        $headerXml = $this->docxHeaderXml($body);
+        $docXml = $this->docxXml($body);
 
         $this->assertGreaterThan(0, $this->docxMediaCount($body), 'Logo harus tertanam di paket.');
         $this->assertStringContainsString(
-            'w:w="'.\App\Support\DocumentLayout::KOP_LOGO_COL_TWIPS.'"',
-            $headerXml,
-            'Kolom logo kop harus 2043 twip sesuai layout 18.25 cm.'
+            'w:w="'.\App\Support\DocumentLayout::DOCX_KOP_LOGO_COL_TWIPS.'"',
+            $docXml,
+            'Kolom logo kop editable harus '.\App\Support\DocumentLayout::DOCX_KOP_LOGO_COL_TWIPS.' twip di badan halaman 1.'
         );
+    }
+
+    public function test_berita_acara_and_surat_edaran_enforce_strict_ooxml_schema_and_flowing_prose(): void
+    {
+        $superadmin = User::where('role', 'administrator')->firstOrFail();
+        $longParagraphs = implode('', array_map(
+            static fn (int $i): string => "<p>Paragraf notulensi ke-{$i} membahas evaluasi kinerja layanan akademik, tindak lanjut akreditasi perguruan tinggi, serta koordinasi tata kelola administrasi lintas unit secara rinci dan berkesinambungan.</p>",
+            range(1, 14)
+        ));
+        $notulensiHtml = $longParagraphs
+            .'<ul><li>Butir daftar tidak terurut pertama</li><li>Butir daftar tidak terurut kedua</li></ul>'
+            .'<ol><li>Langkah tindak lanjut pertama</li><li>Langkah tindak lanjut kedua</li></ol>'
+            .'<table><tr><th>Komponen</th><th>Target</th></tr><tr><td>Mutu Layanan</td><td>100%</td></tr></table>';
+
+        $agenda = Agenda::create([
+            'created_by' => $superadmin->id,
+            'pimpinan_id' => $superadmin->id,
+            'notulis_id' => $superadmin->id,
+            'judul_rapat' => 'Rapat Audit Ketat OOXML '.uniqid(),
+            'slug' => 'audit-ooxml-'.uniqid(),
+            'jenis_rapat' => 'koordinasi',
+            'tipe_rapat' => 'offline',
+            'lokasi_ruang' => 'Ruang Rapat Audit',
+            'waktu_mulai' => now()->subHour(),
+            'waktu_selesai' => now()->addHour(),
+            'target_type' => 'all_units',
+            'is_all_units' => true,
+            'status' => 'ongoing',
+            'notulensi' => $notulensiHtml,
+            'kesimpulan' => '<p>Kesimpulan rapat audit OOXML.</p><ol><li>Tindak lanjut segera</li></ol>',
+            'surat_edaran_type' => 'digital',
+            'surat_edaran_content' => '<p>Surat pengantar resmi.</p><ul><li>Membawa laporan triwulan</li></ul><table><tr><th>Sesi</th><th>Waktu</th></tr><tr><td>Pembukaan</td><td>09.00 WIB</td></tr></table>',
+            'surat_edaran_config' => [
+                'template_type' => 'undangan',
+                'show_kop' => true,
+                'show_logo' => true,
+                'nomor_surat' => '0555/LL10/AL.01/2026',
+                'tanggal_surat' => '15 April 2026',
+                'show_lampiran' => true,
+                'lampiran_content' => '<ol><li>Peserta Unit A</li></ol><table><tr><th>No</th><th>Unit</th></tr><tr><td>1</td><td>AKM</td></tr></table>',
+                'tembusan' => "1. Kepala LLDIKTI\n2. Arsip",
+            ],
+        ]);
+
+        try {
+            $baBytes = $this->docxFor($agenda);
+            $seBytes = app(SuratEdaranService::class)->renderDocx($agenda);
+
+            $maxBodyTwips = \App\Support\DocumentLayout::cmToTwips(\App\Support\DocumentLayout::contentWidthCm());
+            $sectPrOrder = [
+                'headerReference', 'footerReference', 'type', 'pgSz', 'pgMar', 'paperSrc',
+                'pgBorders', 'lnNumType', 'pgNumType', 'cols', 'formProt', 'vAlign',
+                'noEndnote', 'titlePg', 'textDirection', 'bidi', 'rtlGutter', 'docGrid',
+            ];
+
+            foreach (['Berita Acara' => $baBytes, 'Surat Edaran' => $seBytes] as $label => $bytes) {
+                $docXml = $this->docxXml($bytes);
+                $headerXml = $this->docxHeaderXml($bytes);
+
+                $this->assertStringNotContainsString('w:lineRule="exact"', $docXml, "{$label}: tidak boleh ada w:lineRule=\"exact\" di document.xml.");
+                $this->assertStringContainsString('<w:numPr>', $docXml, "{$label}: list HTML ul/ol harus menghasilkan native w:numPr.");
+
+                foreach (['document.xml' => $docXml, 'headers' => $headerXml] as $partName => $xmlPart) {
+                    if ($xmlPart === '') {
+                        continue;
+                    }
+                    $wrapped = str_contains($xmlPart, '<?xml')
+                        ? $xmlPart
+                        : '<w:root xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'.$xmlPart.'</w:root>';
+
+                    // For concatenated headers, iterate each header part directly
+                    $partsToCheck = $partName === 'document.xml' ? [$docXml] : array_filter(preg_split('/(?=<\?xml )/', $headerXml) ?: []);
+                    foreach ($partsToCheck as $singleXml) {
+                        $dom = new \DOMDocument();
+                        $this->assertTrue($dom->loadXML($singleXml), "{$label} ({$partName}): XML harus valid.");
+
+                        foreach ($dom->getElementsByTagName('tbl') as $tblIdx => $tbl) {
+                            $childNames = array_values(array_map(
+                                static fn (\DOMNode $n): string => $n->localName,
+                                array_filter(iterator_to_array($tbl->childNodes), static fn (\DOMNode $n): bool => $n instanceof \DOMElement)
+                            ));
+                            $tblPrPos = array_search('tblPr', $childNames, true);
+                            $tblGridPos = array_search('tblGrid', $childNames, true);
+                            $this->assertNotFalse($tblPrPos, "{$label} tbl#{$tblIdx}: wajib memiliki w:tblPr.");
+                            $this->assertNotFalse($tblGridPos, "{$label} tbl#{$tblIdx}: wajib memiliki w:tblGrid.");
+                            $this->assertLessThan($tblGridPos, $tblPrPos, "{$label} tbl#{$tblIdx}: w:tblPr harus sebelum w:tblGrid.");
+
+                            $gridSum = 0;
+                            foreach ($tbl->childNodes as $child) {
+                                if ($child instanceof \DOMElement && $child->localName === 'tblGrid') {
+                                    foreach ($child->getElementsByTagName('gridCol') as $col) {
+                                        $this->assertFalse($col->hasAttribute('w:type'), "{$label} tbl#{$tblIdx}: w:gridCol dilarang memiliki w:type.");
+                                        $wAttr = $col->getAttributeNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'w') ?: $col->getAttribute('w:w');
+                                        $gridSum += (int) $wAttr;
+                                    }
+                                }
+                                if ($child instanceof \DOMElement && $child->localName === 'tblPr') {
+                                    foreach ($child->getElementsByTagName('tblW') as $tblW) {
+                                        $wVal = (int) ($tblW->getAttributeNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'w') ?: $tblW->getAttribute('w:w'));
+                                        $this->assertLessThanOrEqual($maxBodyTwips, $wVal, "{$label} tbl#{$tblIdx}: w:tblW melebihi {$maxBodyTwips} twips.");
+                                    }
+                                    foreach ($child->getElementsByTagName('tblInd') as $tblInd) {
+                                        $indVal = (int) ($tblInd->getAttributeNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'w') ?: $tblInd->getAttribute('w:w'));
+                                        $this->assertGreaterThanOrEqual(0, $indVal, "{$label} tbl#{$tblIdx}: dilarang w:tblInd negatif.");
+                                    }
+                                }
+                            }
+                            $this->assertLessThanOrEqual($maxBodyTwips, $gridSum, "{$label} tbl#{$tblIdx}: jumlah gridCol melebihi {$maxBodyTwips} twips.");
+                        }
+
+                        foreach ($dom->getElementsByTagName('sectPr') as $sectIdx => $sectPr) {
+                            $lastOrderIdx = -1;
+                            foreach ($sectPr->childNodes as $child) {
+                                if (! $child instanceof \DOMElement) {
+                                    continue;
+                                }
+                                $pos = array_search($child->localName, $sectPrOrder, true);
+                                if ($pos !== false) {
+                                    $this->assertGreaterThanOrEqual(
+                                        $lastOrderIdx,
+                                        $pos,
+                                        "{$label} sectPr#{$sectIdx}: urutan {$child->localName} melanggar WordprocessingML."
+                                    );
+                                    $lastOrderIdx = $pos;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Long notulensi paragraphs must flow directly in body, never trapped inside a cantSplit table cell
+            $baDom = new \DOMDocument();
+            $this->assertTrue($baDom->loadXML($this->docxXml($baBytes)));
+            $xpath = new \DOMXPath($baDom);
+            $xpath->registerNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+            $notulenParas = $xpath->query('//w:p[contains(., "Paragraf notulensi ke-14")]');
+            $this->assertNotFalse($notulenParas);
+            $this->assertGreaterThan(0, $notulenParas->length);
+            foreach ($notulenParas as $pNode) {
+                $ancTbl = $xpath->query('ancestor::w:tbl', $pNode);
+                $this->assertNotFalse($ancTbl);
+                $this->assertSame(0, $ancTbl->length, 'Paragraf notulensi panjang tidak boleh terkurung di dalam tabel cantSplit.');
+            }
+        } finally {
+            $this->docxCleanup();
+            $agenda->forceDelete();
+        }
     }
 
     public function test_word_export_survives_missing_attendance_media(): void

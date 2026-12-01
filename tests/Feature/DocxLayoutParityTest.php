@@ -95,10 +95,10 @@ class DocxLayoutParityTest extends TestCase
             }
         }
 
-        // The two prose boxes and the attendance table, nothing else. The kop,
-        // the meeting detail table, the signature block and the annex are open.
-        $this->assertSame(3, $ruled, 'Hanya dua kotak notulensi dan tabel kehadiran yang bergaris.');
-        $this->assertGreaterThanOrEqual(4, $borderless, 'Kop, detail, tanda tangan dan lampiran harus tanpa garis.');
+        // Only the attendance table is ruled; prose is now flowing paragraphs (not boxed tables).
+        // Borderless tables: editable Kop Surat in Page 1 body, meeting details, signature block, and photo annex.
+        $this->assertSame(1, $ruled, 'Hanya tabel kehadiran yang memakai w:tblBorders penuh.');
+        $this->assertGreaterThanOrEqual(4, $borderless, 'Kop editable, detail rapat, tanda tangan, dan lampiran harus tanpa tblBorders.');
         $this->assertStringNotContainsString('w:sz="0"', $xml, 'Garis berukuran nol tetap digambar LibreOffice.');
     }
 
@@ -111,18 +111,38 @@ class DocxLayoutParityTest extends TestCase
 
         $this->assertGreaterThanOrEqual(2, $signers);
         $this->assertCount(
-            3,
+            1,
             $rows,
-            'Blok tanda tangan harus tiga baris: label, tanda tangan, nama. '
-            .'Satu baris per penanda tangan menyusun para penanda secara vertikal.'
+            'Blok tanda tangan harus tepat 1 baris berisi N kolom sejajar agar cantSplit mencegah pemecahan antar halaman.'
+        );
+        $this->assertMatchesRegularExpression('#<w:cantSplit(?:\s+w:val="1")?\s*/>#', $table);
+        $this->assertCount(
+            $signers,
+            $rows[0],
+            'Baris blok tanda tangan harus memuat satu sel per penanda tangan.'
         );
 
-        foreach ($rows as $index => $row) {
-            $this->assertCount(
-                $signers,
-                $row,
-                "Baris #{$index} blok tanda tangan harus punya satu sel per penanda tangan."
-            );
+        foreach ($rows[0] as $idx => $cellXml) {
+            $labelNeedle = $idx === 0 ? 'Mengetahui,' : 'Padang,';
+            $posLabel = strpos($cellXml, $labelNeedle);
+            $posRole = strpos($cellXml, $idx === 0 ? 'Pemimpin Rapat' : 'Notulis Rapat');
+            $posNip = strpos($cellXml, 'NIP ');
+
+            $this->assertNotFalse($posLabel, "Sel penandatangan #{$idx} harus memiliki label pembuka.");
+            $this->assertNotFalse($posRole, "Sel penandatangan #{$idx} harus memiliki jabatan.");
+            $this->assertNotFalse($posNip, "Sel penandatangan #{$idx} harus memiliki NIP.");
+            $this->assertLessThan($posRole, $posLabel);
+            $this->assertLessThan($posNip, $posRole);
+
+            // If signature image is present in cell, it sits between role and NIP
+            $posImg = strpos($cellXml, '<w:pict>');
+            if ($posImg === false) {
+                $posImg = strpos($cellXml, '<w:drawing>');
+            }
+            if ($posImg !== false) {
+                $this->assertGreaterThan($posRole, $posImg);
+                $this->assertLessThan($posNip, $posImg);
+            }
         }
     }
 
@@ -130,18 +150,26 @@ class DocxLayoutParityTest extends TestCase
     {
         $body = $this->docxFor(Agenda::first());
         $table = $this->docxTableContaining($body, 'Mengetahui,');
+        $cells = $this->docxRows($table)[0] ?? [];
 
-        $columns = $this->docxGridColumns($table);
-        $inner = DocumentLayout::TTD_INNER_WIDTH_TWO_COLUMN;
-        $expected = (int) round($columns[0] * (100 - (float) rtrim($inner, '%')) / 200);
+        $this->assertNotEmpty($cells);
 
-        // The PDF centres a 68 % block inside each column; Word needs the same
-        // offset reserved on BOTH sides or the line wraps wider than the block.
-        $this->assertStringContainsString(
-            '<w:ind w:left="'.$expected.'" w:right="'.$expected.'"/>',
-            $table,
-            'Blok tanda tangan harus menjorok simetris agar texts mulai dan berhenti di posisi yang sama dengan PDF.'
-        );
+        foreach ($cells as $idx => $cellXml) {
+            $this->assertMatchesRegularExpression(
+                '#<w:ind\b[^>]*w:left="140"#',
+                $cellXml,
+                "Sel penandatangan #{$idx} harus memakai indentasi kiri konsisten 140 twip untuk teks dan gambar."
+            );
+
+            preg_match_all('#<w:p\b[^>]*>.*?</w:p>#s', $cellXml, $paraMatches);
+            foreach ($paraMatches[0] as $pXml) {
+                $this->assertMatchesRegularExpression(
+                    '#<w:ind\b[^>]*w:left="140"#',
+                    $pXml,
+                    "Setiap paragraf (teks/gambar TTD) pada sel penandatangan #{$idx} harus sejajar di indentasi kiri 140 twip."
+                );
+            }
+        }
     }
 
     public function test_attendance_header_cells_are_actually_styled(): void
@@ -173,19 +201,26 @@ class DocxLayoutParityTest extends TestCase
     public function test_letterhead_rule_is_a_merged_cell_border(): void
     {
         $body = $this->docxFor(Agenda::first());
-        $kopTables = array_values(array_filter(
+        $headerKopTables = array_values(array_filter(
             $this->docxHeaderTables($body),
             static fn (string $table): bool => str_contains($table, 'KEMENTERIAN PENDIDIKAN')
         ));
-        $this->assertCount(1, $kopTables, 'Kop surat harus berada di Header::FIRST paket .docx.');
+        $this->assertCount(0, $headerKopTables, 'Kop surat tidak boleh lagi dikunci di Header::FIRST.');
+
+        $kopTables = array_values(array_filter(
+            $this->docxTables($body),
+            static fn (string $table): bool => str_contains($table, 'KEMENTERIAN PENDIDIKAN')
+        ));
+        $this->assertCount(1, $kopTables, 'Kop surat harus berada langsung di badan Halaman 1 (word/document.xml).');
         $kop = $kopTables[0];
         $eighths = DocumentLayout::ptToBorderEighths(DocumentLayout::RULE_WEIGHT_PT);
+        $expectedWidth = DocumentLayout::cmToTwips(DocumentLayout::contentWidthCm());
 
-        // Single-row bleed Kop in Header::FIRST: 10348 dxa wide, -714 dxa indent,
-        // Times New Roman typography, and a 2.25pt bottom border on the cells.
+        // Editable Kop in Page 1 body: 9071 dxa wide, zero negative tblInd bleed,
+        // Times New Roman typography, and a 2.25pt solid bottom border on the cells.
         $this->assertStringNotContainsString('<w:tblBorders>', $kop);
-        $this->assertStringContainsString('<w:tblW w:w="10348" w:type="dxa"/>', $kop);
-        $this->assertStringContainsString('<w:tblInd w:w="-714" w:type="dxa"/>', $kop);
+        $this->assertStringContainsString('<w:tblW w:w="'.$expectedWidth.'" w:type="dxa"/>', $kop);
+        $this->assertStringNotContainsString('w:w="-', $kop);
         $this->assertStringContainsString('Times New Roman', $kop);
         $this->assertStringContainsString('<w:bottom w:val="single" w:sz="'.$eighths.'"', $kop);
     }
@@ -383,28 +418,39 @@ class DocxLayoutParityTest extends TestCase
     public function test_berita_acara_and_surat_dinas_docx_letterheads_share_exact_spacing_and_double_space(): void
     {
         $agenda = Agenda::firstOrFail();
+        $expectedWidth = DocumentLayout::cmToTwips(DocumentLayout::contentWidthCm());
+        $eighths = DocumentLayout::ptToBorderEighths(DocumentLayout::RULE_WEIGHT_PT);
 
         $beritaAcaraDocx = $this->docxFor($agenda);
         $suratDinasDocx = app(SuratEdaranService::class)->renderDocx($agenda);
 
-        $baKop = $this->docxHeaderTables($beritaAcaraDocx)[0] ?? '';
-        $sdKop = $this->docxHeaderTables($suratDinasDocx)[0] ?? '';
+        $findBodyKop = function (string $docxBytes): string {
+            $matches = array_values(array_filter(
+                $this->docxTables($docxBytes),
+                static fn (string $table): bool => str_contains($table, 'KEMENTERIAN PENDIDIKAN')
+            ));
+
+            return $matches[0] ?? '';
+        };
+
+        $baKop = $findBodyKop($beritaAcaraDocx);
+        $sdKop = $findBodyKop($suratDinasDocx);
 
         foreach (['Berita Acara' => $baKop, 'Surat Dinas' => $sdKop] as $label => $kopXml) {
-            $this->assertNotSame('', $kopXml, "Kop surat {$label} tidak ditemukan di Header::FIRST.");
-            $this->assertStringContainsString('<w:tblW w:w="10348" w:type="dxa"/>', $kopXml, $label);
-            $this->assertStringContainsString('<w:tblInd w:w="-714" w:type="dxa"/>', $kopXml, $label);
-            $this->assertStringContainsString('w:line="350" w:lineRule="exact"', $kopXml, $label);
-            $this->assertStringContainsString('w:line="320" w:lineRule="exact"', $kopXml, $label);
-            $this->assertStringContainsString('w:line="270" w:lineRule="exact"', $kopXml, $label);
-            $this->assertStringContainsString('w:before="20" w:after="20"', $kopXml, $label);
+            $this->assertNotSame('', $kopXml, "Kop surat {$label} tidak ditemukan di badan Halaman 1.");
+            $this->assertStringContainsString('<w:tblW w:w="'.$expectedWidth.'" w:type="dxa"/>', $kopXml, $label);
+            $this->assertStringNotContainsString('w:w="-', $kopXml, "Kop {$label} tidak boleh memiliki tblInd negatif.");
+            $this->assertStringContainsString('<w:bottom w:val="single" w:sz="'.$eighths.'"', $kopXml, $label);
+            $this->assertStringContainsString('Times New Roman', $kopXml, $label);
+            $this->assertStringContainsString('<w:sz w:val="32"/>', $kopXml, $label);
+            $this->assertStringContainsString('<w:sz w:val="27"/>', $kopXml, $label);
+            $this->assertStringContainsString('<w:sz w:val="22"/>', $kopXml, $label);
+            $this->assertStringNotContainsString('w:lineRule="exact"', $kopXml, "Kop {$label} harus memakai line spacing proporsional.");
             $this->assertStringContainsString(
                 'Laman lldikti10.kemdiktisaintek.go.id  Pos-el info.lldikti10@kemdiktisaintek.go.id',
                 $kopXml,
                 "Spasi ganda Laman/Pos-el harus dipertahankan pada Kop {$label}."
             );
-            $this->assertStringContainsString('width:103.8pt', $kopXml, "Proporsi lebar logo Kop {$label} harus 103.8pt.");
-            $this->assertStringContainsString('height:111pt', $kopXml, "Proporsi tinggi logo Kop {$label} harus 111pt.");
         }
     }
 }

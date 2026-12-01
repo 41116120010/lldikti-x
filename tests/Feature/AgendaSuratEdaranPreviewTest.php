@@ -450,7 +450,7 @@ class AgendaSuratEdaranPreviewTest extends TestCase
             'created_by' => $superadmin->id,
             'is_all_units' => true,
             'surat_edaran_type' => 'digital',
-            'surat_edaran_content' => '<p>Pembahasan evaluasi dan monitoring kinerja triwulan.</p>',
+            'surat_edaran_content' => '<p>Pembahasan evaluasi dan monitoring kinerja triwulan.</p><table><tr><th>Materi</th><th>PIC</th></tr><tr><td>Evaluasi Mutu</td><td>AKM</td></tr></table>',
             'surat_edaran_config' => [
                 'template_type' => 'undangan',
                 'show_kop' => true,
@@ -465,9 +465,9 @@ class AgendaSuratEdaranPreviewTest extends TestCase
                 'signer_name' => 'Afdalisma',
                 'signer_nip' => '197012051992032002',
                 'show_signature' => true,
-                'tembusan' => 'Arsip',
+                'tembusan' => "1. Kepala Lembaga\n2. Arsip",
                 'show_lampiran' => true,
-                'lampiran_content' => '<ol><li>Ketua Tim Kerja Kelembagaan</li><li>Ketua Tim Kerja Sumber Daya</li></ol>',
+                'lampiran_content' => '<ol><li>Ketua Tim Kerja Kelembagaan</li><li>Ketua Tim Kerja Sumber Daya</li></ol><table><tr><th>No</th><th>Unit</th></tr><tr><td>1</td><td>Kelembagaan</td></tr></table>',
             ],
         ]);
 
@@ -499,6 +499,13 @@ class AgendaSuratEdaranPreviewTest extends TestCase
         $zip = new \ZipArchive;
         $this->assertTrue($zip->open($tempZip) === true);
         $xml = $zip->getFromName('word/document.xml');
+        $headersXml = '';
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = (string) $zip->getNameIndex($i);
+            if (preg_match('#^word/header\d+\.xml$#', $name)) {
+                $headersXml .= (string) $zip->getFromName($name);
+            }
+        }
         $zip->close();
         @unlink($tempZip);
 
@@ -509,6 +516,31 @@ class AgendaSuratEdaranPreviewTest extends TestCase
         $this->assertStringContainsString('0123/LL10/UND/2026', $xml);
         $this->assertStringContainsString('197012051992032002', $xml);
         $this->assertStringContainsString('Daftar Undangan', $xml);
+
+        // Editable Kop lives in document.xml (not header*.xml), HTML tables become native <w:tbl>,
+        // Tembusan sits outside any signature <w:tbl>, and every <w:tblPr> precedes <w:tblGrid>.
+        $this->assertStringContainsString('LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X', $xml);
+        $this->assertStringNotContainsString('LEMBAGA LAYANAN PENDIDIKAN TINGGI WILAYAH X', $headersXml);
+        $this->assertStringNotContainsString('Materi | PIC', $xml);
+        $this->assertStringNotContainsString('No | Unit', $xml);
+        $this->assertStringContainsString('Evaluasi Mutu', $xml);
+        $this->assertStringContainsString('Kelembagaan', $xml);
+        $this->assertGreaterThanOrEqual(6, substr_count($xml, '<w:tbl>'));
+        $this->assertDoesNotMatchRegularExpression('#<w:tbl>(?:(?!</w:tbl>).)*Tembusan:.*?</w:tbl>#s', $xml);
+
+        $docDom = new \DOMDocument();
+        $this->assertTrue($docDom->loadXML($xml));
+        foreach ($docDom->getElementsByTagName('tbl') as $tbl) {
+            $childNames = array_values(array_map(
+                static fn (\DOMNode $n): string => $n->localName,
+                array_filter(iterator_to_array($tbl->childNodes), static fn (\DOMNode $n): bool => $n instanceof \DOMElement)
+            ));
+            $tblPrPos = array_search('tblPr', $childNames, true);
+            $tblGridPos = array_search('tblGrid', $childNames, true);
+            $this->assertNotFalse($tblPrPos);
+            $this->assertNotFalse($tblGridPos);
+            $this->assertLessThan($tblGridPos, $tblPrPos, 'Setiap <w:tblPr> harus mendahului <w:tblGrid>.');
+        }
     }
 
     public function test_surat_edaran_workstation_shares_unified_kop_and_handles_webp_logo_word_export(): void
@@ -570,6 +602,7 @@ class AgendaSuratEdaranPreviewTest extends TestCase
             $this->assertTrue($zip->open($tempZip) === true);
 
             $hasEmbeddedPng = false;
+            $docXml = (string) $zip->getFromName('word/document.xml');
             $headersXml = '';
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $name = (string) $zip->getNameIndex($i);
@@ -583,7 +616,9 @@ class AgendaSuratEdaranPreviewTest extends TestCase
             $zip->close();
 
             $this->assertTrue($hasEmbeddedPng, 'Custom logo .webp harus terkonversi menjadi PNG pada ZIP .docx.');
-            $this->assertStringContainsString('Laman lldikti10.kemdiktisaintek.go.id  Pos-el info.lldikti10@kemdiktisaintek.go.id', $headersXml);
+            $this->assertStringContainsString('Laman lldikti10.kemdiktisaintek.go.id  Pos-el info.lldikti10@kemdiktisaintek.go.id', $docXml);
+            $this->assertStringNotContainsString('Laman lldikti10.kemdiktisaintek.go.id  Pos-el info.lldikti10@kemdiktisaintek.go.id', $headersXml);
+            $this->assertDoesNotMatchRegularExpression('#<w:tblPr>(?:(?!</w:tblPr>).)*?<w:jc w:val="start"/>.*?</w:tblPr>#s', $docXml);
             $this->assertDoesNotMatchRegularExpression('#<w:tblPr>(?:(?!</w:tblPr>).)*?<w:jc w:val="start"/>.*?</w:tblPr>#s', $headersXml);
         } finally {
             if ($tempZip && file_exists($tempZip)) {
