@@ -42,7 +42,7 @@ class AttendanceCheckInTest extends TestCase
 
         $response->assertStatus(200);
         $response->assertSee('Dashboard');
-        $response->assertSee('Riwayat Kehadiran');
+        $response->assertSee('Riwayat Presensi');
         $response->assertDontSee('Portal Presensi');
     }
 
@@ -261,7 +261,7 @@ class AttendanceCheckInTest extends TestCase
         $response = $this->actingAs($staff)->get(route('attendances.history', ['search' => 'Rapat']));
 
         $response->assertStatus(200);
-        $response->assertSee('Riwayat Kehadiran Rapat');
+        $response->assertSee('Riwayat Presensi Rapat');
     }
 
     public function test_attendance_history_shows_empty_state_when_search_not_found(): void
@@ -302,10 +302,11 @@ class AttendanceCheckInTest extends TestCase
         $pageResponse->assertStatus(200);
         $pageResponse->assertSee('Formulir Presensi Rapat Kedinasan');
 
-        // 2. Admin agenda detail page shows "Isi Presensi Saya"
+        // 2. Admin agenda detail page shows "Isi Presensi Sekarang"
         $detailResponse = $this->actingAs($superadmin)->get("/admin/agendas/{$agendaKlb->id}");
         $detailResponse->assertStatus(200);
-        $detailResponse->assertSee('Isi Presensi Saya');
+        $detailResponse->assertSee('Isi Presensi Sekarang');
+        $detailResponse->assertDontSee('Isi Presensi Saya');
 
         // 3. Superadmin can submit attendance check-in
         $submitResponse = $this->actingAs($superadmin)->post("/agendas/{$agendaKlb->id}/presensi", [
@@ -320,10 +321,13 @@ class AttendanceCheckInTest extends TestCase
         $this->assertNotNull($attendance);
         $submitResponse->assertRedirect(route('attendances.success', [$agendaKlb, $attendance]));
 
-        // 4. Admin agenda detail page now shows "Anda Sudah Hadir"
+        // 4. Admin agenda detail page now shows "Sudah Mengisi Presensi" badge and "Bukti Presensi" button
         $detailAfterResponse = $this->actingAs($superadmin)->get("/admin/agendas/{$agendaKlb->id}");
         $detailAfterResponse->assertStatus(200);
-        $detailAfterResponse->assertSee('Anda Sudah Hadir');
+        $detailAfterResponse->assertSee('Sudah Mengisi Presensi');
+        $detailAfterResponse->assertSee('Bukti Presensi');
+        $detailAfterResponse->assertSee(route('attendances.success', [$agendaKlb, $attendance]), false);
+        $detailAfterResponse->assertDontSee('Anda Sudah Hadir');
     }
 
     public function test_admin_unit_can_view_attendance_badge_of_staff_in_their_unit(): void
@@ -491,6 +495,103 @@ class AttendanceCheckInTest extends TestCase
         $legacySigRes = $this->actingAs($staff)->get(route('attendances.signature', $attendance));
         $legacySigRes->assertOk();
         $this->assertEquals('legacy-public-sig-bytes', $legacySigRes->streamedContent());
+    }
+
+    public function test_admin_and_staff_agenda_detail_pages_have_consistent_attendance_and_minutes_terminology(): void
+    {
+        $superadmin = User::where('role', 'administrator')->where('is_active', true)->firstOrFail();
+        $staff = User::where('role', 'staff')->where('is_active', true)->firstOrFail();
+
+        $agenda = Agenda::create([
+            'created_by' => $superadmin->id,
+            'pimpinan_id' => $superadmin->id,
+            'judul_rapat' => 'Rapat Paritas Terminologi Detail ' . uniqid(),
+            'slug' => 'paritas-terminologi-' . uniqid(),
+            'jenis_rapat' => 'koordinasi',
+            'tipe_rapat' => 'offline',
+            'lokasi_ruang' => 'Ruang Rapat Utama',
+            'waktu_mulai' => now()->subMinutes(15),
+            'waktu_selesai' => now()->addHours(2),
+            'target_type' => 'all_units',
+            'is_all_units' => true,
+            'status' => 'ongoing',
+        ]);
+
+        // 1. Before attendance check-in (ongoing): consistent terminology on both admin & staff detail views
+        $adminBefore = $this->actingAs($superadmin)->get(route('admin.agendas.show', $agenda));
+        $adminBefore->assertOk()
+            ->assertSee('Isi Presensi Sekarang')
+            ->assertSee('Penyelenggara:')
+            ->assertSee('Kelola Notulensi &amp; Foto', false)
+            ->assertSee('Notulensi &amp; Kesimpulan Rapat', false)
+            ->assertSee('Catatan Jalannya Rapat (Notulensi)')
+            ->assertSee('Kesimpulan &amp; Rencana Tindak Lanjut (RTL)', false)
+            ->assertSee('Dokumentasi Foto Rapat')
+            ->assertSee('0 Berkas')
+            ->assertDontSee('Anda Sudah Hadir')
+            ->assertDontSee('Isi Presensi Saya');
+
+        $staffBefore = $this->actingAs($staff)->get(route('agendas.show', $agenda));
+        $staffBefore->assertOk()
+            ->assertSee('Isi Presensi Sekarang')
+            ->assertSee('Pemimpin Rapat:')
+            ->assertSee('Notulensi &amp; Kesimpulan Rapat', false)
+            ->assertSee('Catatan Jalannya Rapat (Notulensi)')
+            ->assertSee('Kesimpulan &amp; Rencana Tindak Lanjut (RTL)', false)
+            ->assertSee('Dokumentasi Foto Rapat')
+            ->assertSee('0 Berkas')
+            ->assertDontSee('Anda Sudah Hadir')
+            ->assertDontSee('Isi Presensi Saya');
+
+        // 2. After attendance check-in: both admin and staff record attendance
+        $adminAtt = Attendance::create([
+            'agenda_id' => $agenda->id,
+            'user_id' => $superadmin->id,
+            'signed_at' => now(),
+            'selfie_path' => 'attendances/parity_admin_selfie.jpg',
+            'signature_path' => 'attendances/parity_admin_sig.png',
+        ]);
+        $staffAtt = Attendance::create([
+            'agenda_id' => $agenda->id,
+            'user_id' => $staff->id,
+            'signed_at' => now(),
+            'selfie_path' => 'attendances/parity_staff_selfie.jpg',
+            'signature_path' => 'attendances/parity_staff_sig.png',
+        ]);
+
+        // Ongoing state after check-in
+        $this->actingAs($superadmin)->get(route('admin.agendas.show', $agenda))
+            ->assertOk()
+            ->assertSee('Sudah Mengisi Presensi')
+            ->assertSee('Bukti Presensi')
+            ->assertSee(route('attendances.success', [$agenda, $adminAtt]), false)
+            ->assertDontSee('Anda Sudah Hadir')
+            ->assertDontSee('Isi Presensi Saya');
+
+        $this->actingAs($staff)->get(route('agendas.show', $agenda))
+            ->assertOk()
+            ->assertSee('Sudah Mengisi Presensi')
+            ->assertSee('Bukti Presensi')
+            ->assertSee(route('attendances.success', [$agenda, $staffAtt]), false)
+            ->assertDontSee('Anda Sudah Hadir')
+            ->assertDontSee('Isi Presensi Saya');
+
+        // Completed state after check-in must still show badge + Bukti Presensi button consistently
+        $agenda->update(['status' => 'completed']);
+
+        $this->actingAs($superadmin)->get(route('admin.agendas.show', $agenda))
+            ->assertOk()
+            ->assertSee('Sudah Mengisi Presensi')
+            ->assertSee('Bukti Presensi')
+            ->assertSee(route('attendances.success', [$agenda, $adminAtt]), false)
+            ->assertDontSee('Anda Sudah Hadir');
+
+        $this->actingAs($staff)->get(route('agendas.show', $agenda))
+            ->assertOk()
+            ->assertSee('Sudah Mengisi Presensi')
+            ->assertSee('Bukti Presensi')
+            ->assertSee(route('attendances.success', [$agenda, $staffAtt]), false)
+            ->assertDontSee('Anda Sudah Hadir');
     }
 }
 

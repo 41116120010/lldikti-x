@@ -2,7 +2,7 @@
 
 @section('title', $agenda->judul_rapat)
 @section('heading', 'Detail Agenda Rapat')
-@section('subtitle', 'Informasi pelaksanaan, dokumen edaran, notulensi, dan daftar hadir')
+@section('subtitle', 'Informasi pelaksanaan rapat, surat edaran, notulensi, dan daftar hadir')
 
 @section('content')
 <div class="space-y-6">
@@ -43,7 +43,7 @@
             <!-- [4] Penyelenggara -->
             <div class="flex items-center gap-1.5 text-slate-300">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-slate-400 shrink-0" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
-                <span>Oleh: {{ $agenda->creator?->name ?? 'Penyelenggara Rapat' }} ({{ $agenda->creator?->unit?->kode_unit ?? 'Pusat' }})</span>
+                <span>Penyelenggara: {{ $agenda->creator?->name ?? 'Penyelenggara Rapat' }} ({{ $agenda->creator?->unit?->kode_unit ?? 'Pusat' }})</span>
             </div>
         </div>
 
@@ -72,7 +72,7 @@
                     @elseif($agenda->pimpinan_id === $currentUser->id || $agenda->notulis_id === $currentUser->id)
                         <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-amber-200 bg-amber-900/50 border border-amber-500/40">
                             <span class="w-1.5 h-1.5 rounded-full bg-amber-400 {{ $agenda->status === 'ongoing' ? 'animate-pulse' : '' }}"></span>
-                            {{ $agenda->pimpinan_id === $currentUser->id ? 'Pimpinan Rapat Bertugas' : 'Notulis Rapat Bertugas' }}
+                            {{ $agenda->pimpinan_id === $currentUser->id ? 'Pemimpin Rapat Bertugas' : 'Notulis Rapat Bertugas' }}
                         </span>
                     @elseif($currentUser->isAdmin())
                         <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 bg-white/5 border border-white/10" title="Anda memantau agenda ini sebagai unit peserta/undangan (read-only)">
@@ -212,9 +212,9 @@
                 @endcan
 
                 @can('manageMinutes', $agenda)
-                    <a href="{{ route('admin.agendas.notulen', $agenda) }}" class="button secondary flex items-center gap-2 text-xs bg-white/10 hover:bg-white/20 text-white border-white/30 font-bold">
+                    <a href="{{ route('admin.agendas.notulen', $agenda) }}" class="button secondary flex items-center gap-2 min-h-[44px] text-xs bg-white/10 hover:bg-white/20 text-white border-white/30 font-bold">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                        <span>Notulensi & Foto</span>
+                        <span>Kelola Notulensi &amp; Foto</span>
                     </a>
                 @endcan
 
@@ -245,14 +245,17 @@
 
                 {{-- Personal Attendance Action for Current User --}}
                 @if(isset($myAttendance) && $myAttendance)
-                    <a href="{{ route('attendances.success', [$agenda, $myAttendance]) }}" class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-bold text-emerald-950 bg-emerald-400 hover:bg-emerald-300 border border-emerald-300 shadow-sm transition" title="Lihat Bukti Kehadiran Anda">
+                    <span class="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 shadow-sm">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-                        <span>Anda Sudah Hadir</span>
+                        <span>Sudah Mengisi Presensi</span>
+                    </span>
+                    <a href="{{ route('attendances.success', [$agenda, $myAttendance]) }}" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-lg text-xs font-bold text-white bg-white/10 hover:bg-white/20 border border-white/20 transition" title="Lihat Bukti Presensi Anda">
+                        <span>Bukti Presensi</span>
                     </a>
                 @elseif($agenda->status === 'ongoing' && $agenda->isUserEligible($currentUser ?? Auth::user()))
-                    <a href="{{ route('attendances.create', $agenda) }}" class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 shadow-sm transition" title="Isi Presensi Kehadiran Anda pada Rapat Ini">
+                    <a href="{{ route('attendances.create', $agenda) }}" class="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 shadow-sm transition" title="Isi Presensi Kehadiran Anda pada Rapat Ini">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                        <span>Isi Presensi Saya</span>
+                        <span>Isi Presensi Sekarang</span>
                     </a>
                 @endif
             </div>
@@ -324,12 +327,6 @@
                                 Belum Hadir: {{ $agenda->unattended_count }}
                             </span>
                         </div>
-
-                        @can('manageMinutes', $agenda)
-                            <a href="{{ route('admin.agendas.notulen', $agenda) }}" class="text-xs font-bold text-slate-900 hover:underline">
-                                Unggah Foto
-                            </a>
-                        @endcan
                     </div>
 
                     <!-- Attendee List -->
@@ -419,7 +416,7 @@
                 <div class="toolbar">
                     <div class="flex items-center gap-2">
                         <svg class="text-slate-900" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>
-                        <h3 class="font-bold text-slate-900 text-sm">Notulensi Rapat</h3>
+                        <h3 class="font-bold text-slate-900 text-sm">Notulensi &amp; Kesimpulan Rapat</h3>
                     </div>
 
                     @can('manageMinutes', $agenda)
@@ -431,11 +428,11 @@
                 </div>
 
                 <div class="p-6 space-y-5">
-                    <!-- Pembahasan -->
+                    <!-- Catatan Jalannya Rapat (Notulensi) -->
                     <div>
                         <h4 class="text-xs font-bold text-slate-900 mb-2 flex items-center gap-2">
                             <span class="w-5 h-5 rounded-full bg-slate-900 text-white flex items-center justify-center text-[10px] font-bold shrink-0">P</span>
-                            Pembahasan
+                            Catatan Jalannya Rapat (Notulensi)
                         </h4>
                         @if($agenda->notulensi)
                             <div class="text-xs text-slate-900 font-medium leading-relaxed pl-7 prose-gov">
@@ -452,11 +449,11 @@
                         <div class="border-t border-slate-200"></div>
                     @endif
 
-                    <!-- Kesimpulan & Tindak Lanjut -->
+                    <!-- Kesimpulan & Rencana Tindak Lanjut (RTL) -->
                     <div>
                         <h4 class="text-xs font-bold text-slate-900 mb-2 flex items-center gap-2">
                             <span class="w-5 h-5 rounded-full bg-slate-900 text-white flex items-center justify-center text-[10px] font-bold shrink-0">K</span>
-                            Keputusan & Tindak Lanjut
+                            Kesimpulan &amp; Rencana Tindak Lanjut (RTL)
                         </h4>
                         @if($agenda->kesimpulan)
                             <div class="text-xs text-slate-900 font-medium leading-relaxed pl-7 prose-gov">
@@ -574,19 +571,19 @@
         </div>
     </div>
 
-    <!-- Dokumentasi Foto & Lampiran (Full Width Bottom Section) -->
+    <!-- Dokumentasi Foto Rapat (Full Width Bottom Section) -->
     <div class="panel">
         <div class="toolbar">
             <div class="flex items-center gap-2">
                 <svg class="text-slate-900" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-                <h3 class="font-bold text-slate-900 text-sm">Dokumentasi Foto & Lampiran</h3>
+                <h3 class="font-bold text-slate-900 text-sm">Dokumentasi Foto Rapat</h3>
             </div>
 
             <div class="flex items-center gap-2">
                 @can('manageMinutes', $agenda)
                     <a href="{{ route('admin.agendas.notulen', $agenda) }}" class="px-2.5 py-1 text-xs font-bold rounded-lg border border-slate-300 hover:bg-slate-100 text-slate-700 transition inline-flex items-center gap-1.5 cursor-pointer">
                         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                        <span>Kelola Foto / Notulen</span>
+                        <span>Kelola Notulensi &amp; Foto</span>
                     </a>
                 @endcan
                 @if($documentations->hasPages())
@@ -594,7 +591,7 @@
                         {{ $documentations->links('vendor.pagination.compact') }}
                     </div>
                 @endif
-                <span class="text-xs font-bold text-slate-500">{{ $documentations->total() }} File</span>
+                <span class="text-xs font-bold text-slate-500">{{ $documentations->total() }} Berkas</span>
             </div>
         </div>
 

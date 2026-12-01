@@ -64,7 +64,7 @@
                     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
                 </div>
                 <div>
-                    <label>Riwayat Kehadiran</label>
+                    <label>Riwayat Presensi</label>
                     <div class="font-bold text-2xl text-slate-900 font-mono mt-0.5">{{ $stats['my_attendances'] ?? 0 }} <span class="text-sm font-sans font-semibold text-slate-600">Kali</span></div>
                 </div>
             </div>
@@ -111,28 +111,28 @@
                             Lihat Detail
                         </a>
 
-                        <div class="flex items-center gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
                             @if($isOngoing)
                                 @if($hasAttended)
                                     <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">
                                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
-                                        Sudah Hadir
+                                        Sudah Mengisi Presensi
                                     </span>
                                     @php
                                         $myAtt = $agenda->attendances->firstWhere('user_id', $user->id);
                                     @endphp
                                     @if($myAtt)
                                         <a href="{{ route('attendances.success', [$agenda, $myAtt]) }}" class="button small secondary text-xs font-bold whitespace-nowrap">
-                                            Bukti
+                                            Bukti Presensi
                                         </a>
                                     @endif
                                 @elseif($agenda->isUserEligible($user))
                                     <a href="{{ route('attendances.create', $agenda) }}" class="button small flex items-center gap-1.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-bold shadow-xs">
                                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                                        <span>Presensi Sekarang</span>
+                                        <span>Isi Presensi Sekarang</span>
                                     </a>
                                 @else
-                                    <span class="text-xs text-slate-500 font-medium italic">Tidak wajib hadir</span>
+                                    <span class="text-xs text-slate-500 font-medium italic">Bukan peserta undangan</span>
                                 @endif
                             @else
                                 <span class="text-xs text-slate-500 font-medium italic">Presensi belum dibuka</span>

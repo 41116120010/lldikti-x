@@ -2,7 +2,7 @@
 
 @section('title', $agenda->judul_rapat)
 @section('heading', 'Detail Agenda Rapat')
-@section('subtitle', 'Informasi pelaksanaan rapat kedinasan, dokumen undangan, notulensi, dan dokumentasi')
+@section('subtitle', 'Informasi pelaksanaan rapat, surat edaran, notulensi, dan dokumentasi')
 
 @section('content')
 <div class="space-y-6">
@@ -46,10 +46,10 @@
                 <span>Penyelenggara: {{ $agenda->creator?->name ?? 'Penyelenggara Rapat' }} ({{ $agenda->creator?->unit?->kode_unit ?? 'Pusat' }})</span>
             </div>
 
-            <!-- [5] Pimpinan Rapat -->
+            <!-- [5] Pemimpin Rapat -->
             <div class="flex items-center gap-1.5 text-slate-300">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-slate-400 shrink-0" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                <span>Pimpinan: <strong class="text-white font-semibold">{{ $agenda->nama_pimpinan }}</strong></span>
+                <span>Pemimpin Rapat: <strong class="text-white font-semibold">{{ $agenda->nama_pimpinan }}</strong></span>
             </div>
 
             <!-- [6] Notulis Rapat -->
@@ -70,27 +70,25 @@
             <!-- Right: Attendance Controls & Notulen Action for Staff -->
             <div class="flex flex-wrap items-center gap-2.5">
                 @can('manageMinutes', $agenda)
-                    <a href="{{ route('admin.agendas.notulen', $agenda) }}" class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 border border-amber-300 shadow-sm transition" title="Kelola Notulensi & Dokumentasi Foto Rapat">
+                    <a href="{{ route('admin.agendas.notulen', $agenda) }}" class="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[44px] rounded-lg text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 border border-amber-300 shadow-sm transition" title="Kelola Notulensi & Dokumentasi Foto Rapat">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                        <span>Kelola Notulensi Rapat</span>
+                        <span>Kelola Notulensi &amp; Foto</span>
                     </a>
                 @endcan
 
-                @if($agenda->status === 'ongoing' && ($myAttendance || $agenda->isUserEligible($currentUser ?? Auth::user())))
-                    @if($myAttendance)
-                        <span class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 shadow-sm">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-                            <span>Sudah Mengisi Presensi</span>
-                        </span>
-                        <a href="{{ route('attendances.success', [$agenda, $myAttendance]) }}" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg text-xs font-bold text-white bg-white/10 hover:bg-white/20 border border-white/20 transition">
-                            <span>Bukti Presensi</span>
-                        </a>
-                    @else
-                        <a href="{{ route('attendances.create', $agenda) }}" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold shadow-md transition">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                            <span>Isi Presensi Sekarang</span>
-                        </a>
-                    @endif
+                @if(isset($myAttendance) && $myAttendance)
+                    <span class="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 shadow-sm">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+                        <span>Sudah Mengisi Presensi</span>
+                    </span>
+                    <a href="{{ route('attendances.success', [$agenda, $myAttendance]) }}" class="inline-flex items-center gap-1.5 px-3.5 py-2.5 min-h-[44px] rounded-lg text-xs font-bold text-white bg-white/10 hover:bg-white/20 border border-white/20 transition" title="Lihat Bukti Presensi Anda">
+                        <span>Bukti Presensi</span>
+                    </a>
+                @elseif($agenda->status === 'ongoing' && $agenda->isUserEligible($currentUser ?? Auth::user()))
+                    <a href="{{ route('attendances.create', $agenda) }}" class="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-lg text-xs bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold shadow-md transition" title="Isi Presensi Kehadiran Anda pada Rapat Ini">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                        <span>Isi Presensi Sekarang</span>
+                    </a>
                 @endif
             </div>
         </div>
@@ -155,7 +153,7 @@
 
                 <div class="p-6 space-y-5">
                     <div>
-                        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">Poin-Poin Pembahasan (Notulensi):</h4>
+                        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">Catatan Jalannya Rapat (Notulensi)</h4>
                         @if($agenda->notulensi)
                             <div class="text-xs text-slate-900 font-medium leading-relaxed bg-slate-50 p-4 rounded-xl border border-slate-200 prose-gov">
                                 {!! $agenda->formatted_notulensi !!}
@@ -168,7 +166,7 @@
                     </div>
 
                     <div>
-                        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">Kesimpulan &amp; Rencana Tindak Lanjut (RTL):</h4>
+                        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">Kesimpulan &amp; Rencana Tindak Lanjut (RTL)</h4>
                         @if($agenda->kesimpulan)
                             <div class="text-xs text-slate-900 font-medium leading-relaxed bg-emerald-50/70 p-4 rounded-xl border border-emerald-300 prose-gov">
                                 {!! $agenda->formatted_kesimpulan !!}
@@ -188,8 +186,9 @@
                     <div class="toolbar">
                         <div class="flex items-center gap-2">
                             <svg class="text-slate-900" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-                            <h3 class="font-bold text-slate-900 text-sm">Dokumentasi Foto Rapat ({{ $documentations->total() }})</h3>
+                            <h3 class="font-bold text-slate-900 text-sm">Dokumentasi Foto Rapat</h3>
                         </div>
+                        <span class="text-xs font-bold text-slate-500">{{ $documentations->total() }} Berkas</span>
                     </div>
 
                     <div class="p-6">
@@ -311,7 +310,7 @@
                         </div>
                         <a href="{{ route('attendances.success', [$agenda, $myAttendance]) }}" class="button small secondary w-full flex items-center justify-center gap-1.5 text-xs font-bold">
                             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                            <span>Lihat Bukti Presensi Digital</span>
+                            <span>Lihat Bukti Presensi</span>
                         </a>
                     @elseif($agenda->status === 'ongoing' && $agenda->isUserEligible($currentUser ?? Auth::user()))
                         <div class="p-4 bg-amber-50 border border-amber-300 rounded-xl space-y-2">

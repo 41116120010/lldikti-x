@@ -379,7 +379,7 @@ class AgendaManagementTest extends TestCase
 
         // Assert shortcut links on panels
         $response->assertSee('Edit Notulensi');
-        $response->assertSee('Unggah Foto');
+        $response->assertSee('Kelola Notulensi &amp; Foto', false);
     }
 
     public function test_admin_can_create_and_update_agenda_with_custom_meeting_type(): void

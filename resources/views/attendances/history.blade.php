@@ -1,7 +1,7 @@
 @extends('layouts.app')
 
 @section('title', 'Riwayat Presensi Pribadi')
-@section('heading', 'Riwayat Kehadiran Rapat')
+@section('heading', 'Riwayat Presensi Rapat')
 @section('subtitle', 'Daftar seluruh kehadiran rapat kedinasan yang pernah Anda ikuti')
 
 @section('content')
@@ -59,7 +59,7 @@
                                     </a>
                                 </div>
                                 <div class="text-[11px] text-slate-600 flex items-center gap-2 font-mono mt-0.5 font-medium">
-                                    <span class="uppercase font-bold text-slate-900">{{ $att->agenda->tipe_rapat }}</span> &bull; 
+                                    <span class="font-bold text-slate-900">{{ match ($att->agenda->tipe_rapat) { 'offline' => 'Luring', 'online' => 'Daring', 'hybrid' => 'Hybrid', default => ucfirst((string) $att->agenda->tipe_rapat) } }}</span> &bull; 
                                     <span>{{ $att->agenda->lokasi_ruang ?? 'Daring' }}</span>
                                 </div>
                             </td>
@@ -106,7 +106,7 @@
                             </td>
                             <td class="text-right">
                                 <a href="{{ route('attendances.success', [$att->agenda, $att]) }}" class="button small secondary text-xs font-bold">
-                                    Bukti Sah
+                                    Bukti Presensi
                                 </a>
                             </td>
                         </tr>

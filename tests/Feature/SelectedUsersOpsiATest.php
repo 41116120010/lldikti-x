@@ -134,6 +134,7 @@ class SelectedUsersOpsiATest extends TestCase
         // Web show, dashboard, and attendance portal hide check-in CTAs for ineligible creator
         $showRes = $this->actingAs($creator)->get(route('admin.agendas.show', $fresh));
         $showRes->assertOk();
+        $showRes->assertDontSee('Isi Presensi Sekarang');
         $showRes->assertDontSee('Isi Presensi Saya');
         $showRes->assertSee('0 / 3');
         $showRes->assertSee('Belum Hadir: 3');
@@ -150,7 +151,7 @@ class SelectedUsersOpsiATest extends TestCase
         $dashRes = $this->actingAs($creator)->get(route('dashboard'));
         $dashRes->assertOk();
         $dashRes->assertDontSee(route('attendances.create', $fresh));
-        $dashRes->assertSee('Tidak wajib hadir');
+        $dashRes->assertSee('Bukan peserta undangan');
 
         $portalRes = $this->actingAs($creator)->get(route('attendances.portal'));
         $portalRes->assertOk();
