@@ -121,6 +121,9 @@ class NotulenPreviewParityTest extends TestCase
             'BLOCK_GAP_BOTTOM_PT',
             'PROSE_PAD_TOP_PT',
             'PROSE_PAD_SIDE_PT',
+            'ATTENDANCE_SELFIE_PX',
+            'ATTENDANCE_SIGNATURE_WIDTH_PX',
+            'ATTENDANCE_SIGNATURE_HEIGHT_PX',
             'TTD_GAP_PT',
             'TTD_ROW_HEIGHT_PT',
         ];
@@ -149,6 +152,7 @@ class NotulenPreviewParityTest extends TestCase
             'font-size: 9.5pt; font-weight: bold; margin:', // judul seksi
             'font-size: 8.5pt; font-family',   // subjudul
             'font-size: 8pt;',     // sel NIP, ekspor 9 pt
+            'width="26" height="26"', // ukuran selfie harus membaca DocumentLayout::ATTENDANCE_SELFIE_PX
         ];
 
         $found = array_values(array_filter(
@@ -313,7 +317,16 @@ class NotulenPreviewParityTest extends TestCase
             'BODY_SIZE_PT' => 12.0,
             'BODY_LINE_PT' => 13.8,
             'ATTENDANCE_SIZE_PT' => 8.5,
-            'ATTENDANCE_LINE_PT' => 10.5,
+            'ATTENDANCE_LINE_PT' => 12.0,
+            'ATTENDANCE_SELFIE_PX' => 48,
+            'ATTENDANCE_SIGNATURE_WIDTH_PX' => 75,
+            'ATTENDANCE_SIGNATURE_HEIGHT_PX' => 30,
+            'ATTENDANCE_HEAD_PAD_Y_PT' => 5.0,
+            'ATTENDANCE_CELL_PAD_Y_PT' => 4.0,
+            'ATTENDANCE_TEXT_PAD_X_PT' => 5.0,
+            'ATTENDANCE_COMPACT_PAD_X_PT' => 3.0,
+            'ATTENDANCE_DOCX_CELL_MARGIN_X_PT' => 4.0,
+            'ATTENDANCE_DOCX_CELL_MARGIN_Y_PT' => 4.0,
             'INFO_CELL_PAD_PT' => 1.5,
             'BORDER_PT' => 1.0,
             'RULE_WEIGHT_PT' => 2.25,
@@ -354,6 +367,6 @@ class NotulenPreviewParityTest extends TestCase
         $this->assertSame('28%', DocumentLayout::DETAIL_LABEL_COLUMN);
         $this->assertSame('2%', DocumentLayout::DETAIL_COLON_COLUMN);
         $this->assertSame('70%', DocumentLayout::DETAIL_VALUE_COLUMN);
-        $this->assertSame(['4%', '22%', '11%', '7%', '11%', '15%'], DocumentLayout::attendanceColumns());
+        $this->assertSame(['5%', '23%', '11%', '8%', '12%', '15%'], DocumentLayout::attendanceColumns());
     }
 }

@@ -63,6 +63,54 @@
     background-color: #f1f5f9 !important;
 }
 
+#office-workstation .doc-spreadsheet-table th,
+#office-workstation .doc-spreadsheet-table td {
+    line-height: 12pt !important;
+    vertical-align: middle !important;
+    box-sizing: border-box;
+}
+
+#office-workstation .doc-spreadsheet-table th[data-col="name"],
+#office-workstation .doc-spreadsheet-table th[data-col="nip"],
+#office-workstation .doc-spreadsheet-table th[data-col="unit"] {
+    text-align: left !important;
+    padding: 5pt 5pt !important;
+}
+
+#office-workstation .doc-spreadsheet-table td[data-col="name"],
+#office-workstation .doc-spreadsheet-table td[data-col="nip"],
+#office-workstation .doc-spreadsheet-table td[data-col="unit"] {
+    text-align: left !important;
+    padding: 4pt 5pt !important;
+}
+
+#office-workstation .doc-spreadsheet-table th[data-col="no"],
+#office-workstation .doc-spreadsheet-table th[data-col="time"],
+#office-workstation .doc-spreadsheet-table th[data-col="photo"],
+#office-workstation .doc-spreadsheet-table th[data-col="sign"] {
+    text-align: center !important;
+    padding: 5pt 3pt !important;
+}
+
+#office-workstation .doc-spreadsheet-table td[data-col="no"],
+#office-workstation .doc-spreadsheet-table td[data-col="time"],
+#office-workstation .doc-spreadsheet-table td[data-col="photo"],
+#office-workstation .doc-spreadsheet-table td[data-col="sign"] {
+    text-align: center !important;
+    padding: 4pt 3pt !important;
+}
+
+#office-workstation .doc-spreadsheet-table td[data-col="nip"],
+#office-workstation .doc-spreadsheet-table td[data-col="time"] {
+    white-space: nowrap;
+}
+
+#office-workstation .doc-spreadsheet-table td[data-col="name"],
+#office-workstation .doc-spreadsheet-table td[data-col="unit"] {
+    overflow-wrap: break-word;
+    word-break: break-word;
+}
+
 #office-workstation #word-ribbon-save-actions .button {
     min-height: 36px;
     padding: 0.375rem 0.75rem;

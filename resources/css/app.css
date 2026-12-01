@@ -953,23 +953,23 @@
         background-color: #f1f5f9 !important;
         border: 1px solid #000000 !important;
         color: #0f172a !important;
-        padding: 4pt 3pt !important;
+        padding: 5pt 3pt;
         font-weight: bold !important;
         font-size: 8.5pt !important;
-        text-align: center !important;
+        text-align: center;
         vertical-align: middle !important;
-        line-height: 1.2 !important;
+        line-height: 12pt !important;
         letter-spacing: normal !important;
         height: auto !important;
         text-transform: none !important;
     }
     .doc-spreadsheet-table td {
         border: 1px solid #000000 !important;
-        padding: 3pt 4pt !important;
+        padding: 4pt 5pt;
         vertical-align: middle !important;
         color: #000000 !important;
         font-size: 8.5pt !important;
-        line-height: 1.25 !important;
+        line-height: 12pt !important;
     }
 
     /* Word Running Header & Footer Lines */

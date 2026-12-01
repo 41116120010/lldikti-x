@@ -177,7 +177,7 @@ class WordExportService
             try {
                 $raw = $this->readBiometricFile($att->selfie_path);
                 if ($raw !== null) {
-                    $selfieBase64 = $this->optimizeAndEncodeImage($raw, 80, 'jpeg', 85, true);
+                    $selfieBase64 = $this->optimizeAndEncodeImage($raw, 160, 'jpeg', 85, true);
                 }
             } catch (\Throwable $e) {
                 Log::warning("Failed to process selfie for attendance {$att->id}: " . $e->getMessage());

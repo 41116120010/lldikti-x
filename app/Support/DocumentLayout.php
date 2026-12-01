@@ -243,7 +243,19 @@ final class DocumentLayout
 
     public const ATTENDANCE_SIZE_PT = 8.5;
 
-    public const ATTENDANCE_LINE_PT = 10.5;
+    public const ATTENDANCE_LINE_PT = 12.0;
+
+    public const ATTENDANCE_HEAD_PAD_Y_PT = 5.0;
+
+    public const ATTENDANCE_CELL_PAD_Y_PT = 4.0;
+
+    public const ATTENDANCE_TEXT_PAD_X_PT = 5.0;
+
+    public const ATTENDANCE_COMPACT_PAD_X_PT = 3.0;
+
+    public const ATTENDANCE_DOCX_CELL_MARGIN_X_PT = 4.0;
+
+    public const ATTENDANCE_DOCX_CELL_MARGIN_Y_PT = 4.0;
 
     /** Header row fill, matching the PDF's table header. */
     public const ATTENDANCE_HEADER_FILL = 'f2f2f2';
@@ -271,14 +283,14 @@ final class DocumentLayout
      */
     public static function attendanceColumns(): array
     {
-        return ['4%', '22%', '11%', '7%', '11%', '15%'];
+        return ['5%', '23%', '11%', '8%', '12%', '15%'];
     }
 
-    public const ATTENDANCE_SELFIE_PX = 26;
+    public const ATTENDANCE_SELFIE_PX = 48;
 
     public const ATTENDANCE_SIGNATURE_WIDTH_PX = 75;
 
-    public const ATTENDANCE_SIGNATURE_HEIGHT_PX = 22;
+    public const ATTENDANCE_SIGNATURE_HEIGHT_PX = 30;
 
     // ---------------------------------------------------------------------
     // Signature block

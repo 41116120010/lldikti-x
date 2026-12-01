@@ -196,55 +196,64 @@
 
 <!-- Seksi II: Daftar Hadir Peserta (Halaman Lampiran Baru Setelah Tanda Tangan) -->
 @if($config['show_attendees'] ?? true)
-@php $attendanceCols = DocumentLayout::attendanceColumns(); @endphp
+@php
+    $attendanceCols = DocumentLayout::attendanceColumns();
+    $attSelfiePx = DocumentLayout::ATTENDANCE_SELFIE_PX;
+    $attSigW = DocumentLayout::ATTENDANCE_SIGNATURE_WIDTH_PX;
+    $attSigH = DocumentLayout::ATTENDANCE_SIGNATURE_HEIGHT_PX;
+    $attHeadPadText = DocumentLayout::ATTENDANCE_HEAD_PAD_Y_PT.'pt '.DocumentLayout::ATTENDANCE_TEXT_PAD_X_PT.'pt';
+    $attHeadPadCompact = DocumentLayout::ATTENDANCE_HEAD_PAD_Y_PT.'pt '.DocumentLayout::ATTENDANCE_COMPACT_PAD_X_PT.'pt';
+    $attCellPadText = DocumentLayout::ATTENDANCE_CELL_PAD_Y_PT.'pt '.DocumentLayout::ATTENDANCE_TEXT_PAD_X_PT.'pt';
+    $attCellPadCompact = DocumentLayout::ATTENDANCE_CELL_PAD_Y_PT.'pt '.DocumentLayout::ATTENDANCE_COMPACT_PAD_X_PT.'pt';
+@endphp
 <div class="sheet-attendance-annex" style="page-break-before: always; break-before: page; margin: 0; padding: 0;">
 <div class="section-title" style="font-size: {{ DocumentLayout::SECTION_SIZE_PT }}pt; font-weight: bold; margin: 0 0 {{ DocumentLayout::SECTION_GAP_BOTTOM_PT }}pt 0; text-transform: uppercase; font-family: {{ DocumentLayout::BODY_FONT_CSS }}; page-break-after: avoid; break-after: avoid;">II. DAFTAR KEHADIRAN PESERTA ({{ $agenda->attendances->count() }} Orang)</div>
 <table class="attendance-table" width="100%" border="1" cellspacing="0" cellpadding="0" bordercolor="#{{ DocumentLayout::BORDER_COLOR }}" style="width: 100%; table-layout: fixed; border-collapse: collapse; border: {{ DocumentLayout::BORDER_PT }}px solid #{{ DocumentLayout::BORDER_COLOR }}; margin: 0; font-size: {{ DocumentLayout::ATTENDANCE_SIZE_PT }}pt; line-height: {{ DocumentLayout::ATTENDANCE_LINE_PT }}pt; font-family: {{ DocumentLayout::BODY_FONT_CSS }}; word-wrap: break-word; overflow-wrap: break-word;">
     <thead>
-        <tr style="background-color: #f2f2f2; mso-yfti-tblheader: yes; page-break-inside: avoid; break-inside: avoid;">
-            <th style="border: 1px solid #000000; padding: 3pt 2pt; text-align: center; width: {{ $attendanceCols[0] }}; font-weight: bold;">No</th>
-            <th style="border: 1px solid #000000; padding: 3pt 5pt; text-align: left; font-weight: bold;">Nama Lengkap</th>
+        <tr style="background-color: #{{ DocumentLayout::ATTENDANCE_HEADER_FILL }}; mso-yfti-tblheader: yes; page-break-inside: avoid; break-inside: avoid;">
+            <th style="border: 1px solid #000000; padding: {{ $attHeadPadCompact }}; text-align: center; vertical-align: middle; width: {{ $attendanceCols[0] }}; font-weight: bold;">No</th>
+            <th style="border: 1px solid #000000; padding: {{ $attHeadPadText }}; text-align: left; vertical-align: middle; font-weight: bold;">Nama Lengkap</th>
             @if($config['show_nip'] ?? true)
-                <th style="border: 1px solid #000000; padding: 3pt 3pt; text-align: left; width: {{ $attendanceCols[1] }}; font-weight: bold; white-space: nowrap;">NIP</th>
+                <th style="border: 1px solid #000000; padding: {{ $attHeadPadText }}; text-align: left; vertical-align: middle; width: {{ $attendanceCols[1] }}; font-weight: bold; white-space: nowrap;">NIP</th>
             @endif
             @if($config['show_unit'] ?? true)
-                <th style="border: 1px solid #000000; padding: 3pt 3pt; text-align: left; width: {{ $attendanceCols[2] }}; font-weight: bold;">Unit Kerja / Pokja</th>
+                <th style="border: 1px solid #000000; padding: {{ $attHeadPadText }}; text-align: left; vertical-align: middle; width: {{ $attendanceCols[2] }}; font-weight: bold;">Unit Kerja / Pokja</th>
             @endif
             @if($config['show_attendance_time'] ?? true)
-                <th style="border: 1px solid #000000; padding: 3pt 2pt; text-align: center; width: {{ $attendanceCols[3] }}; font-weight: bold;">Waktu</th>
+                <th style="border: 1px solid #000000; padding: {{ $attHeadPadCompact }}; text-align: center; vertical-align: middle; width: {{ $attendanceCols[3] }}; font-weight: bold;">Waktu</th>
             @endif
             @if($config['show_selfie_photos'] ?? true)
-                <th style="border: 1px solid #000000; padding: 3pt 2pt; text-align: center; width: {{ $attendanceCols[4] }}; font-weight: bold;">Foto Kehadiran</th>
+                <th style="border: 1px solid #000000; padding: {{ $attHeadPadCompact }}; text-align: center; vertical-align: middle; width: {{ $attendanceCols[4] }}; font-weight: bold;">Foto Kehadiran</th>
             @endif
-            <th style="border: 1px solid #000000; padding: 3pt 3pt; text-align: center; width: {{ $attendanceCols[5] }}; font-weight: bold;">Tanda Tangan</th>
+            <th style="border: 1px solid #000000; padding: {{ $attHeadPadCompact }}; text-align: center; vertical-align: middle; width: {{ $attendanceCols[5] }}; font-weight: bold;">Tanda Tangan</th>
         </tr>
     </thead>
     <tbody>
         @forelse($attendances as $index => $item)
             <tr style="mso-yfti-row: cantSplit; page-break-inside: avoid; break-inside: avoid;">
-                <td style="border: 1px solid #000000; text-align: center; padding: 2pt 2pt; vertical-align: middle;">{{ $index + 1 }}</td>
-                <td style="border: 1px solid #000000; padding: 2pt 4pt; vertical-align: middle;"><strong>{{ $item['model']->user?->name ?? 'Peserta (Anonim)' }}</strong></td>
+                <td style="border: 1px solid #000000; text-align: center; padding: {{ $attCellPadCompact }}; vertical-align: middle;">{{ $index + 1 }}</td>
+                <td style="border: 1px solid #000000; text-align: left; padding: {{ $attCellPadText }}; vertical-align: middle; overflow-wrap: break-word; word-break: break-word;"><strong>{{ $item['model']->user?->name ?? 'Peserta (Anonim)' }}</strong></td>
                 @if($config['show_nip'] ?? true)
-                    <td style="border: 1px solid #000000; padding: 2pt 3pt; font-family: {{ DocumentLayout::BODY_FONT_CSS }}; font-size: {{ DocumentLayout::ATTENDANCE_SIZE_PT }}pt; vertical-align: middle; white-space: nowrap;">{{ $item['model']->user?->nip ?? '-' }}</td>
+                    <td style="border: 1px solid #000000; text-align: left; padding: {{ $attCellPadText }}; font-family: {{ DocumentLayout::BODY_FONT_CSS }}; font-size: {{ DocumentLayout::ATTENDANCE_SIZE_PT }}pt; vertical-align: middle; white-space: nowrap;">{{ $item['model']->user?->nip ?? '-' }}</td>
                 @endif
                 @if($config['show_unit'] ?? true)
-                    <td style="border: 1px solid #000000; padding: 2pt 3pt; vertical-align: middle; font-size: {{ DocumentLayout::ATTENDANCE_SIZE_PT }}pt;">{{ $item['model']->user?->unit?->kode_unit ?? 'Pusat' }}</td>
+                    <td style="border: 1px solid #000000; text-align: left; padding: {{ $attCellPadText }}; vertical-align: middle; font-size: {{ DocumentLayout::ATTENDANCE_SIZE_PT }}pt; overflow-wrap: break-word; word-break: break-word;">{{ $item['model']->user?->unit?->kode_unit ?? 'Pusat' }}</td>
                 @endif
                 @if($config['show_attendance_time'] ?? true)
-                    <td style="border: 1px solid #000000; text-align: center; padding: 2pt 2pt; font-size: {{ DocumentLayout::ATTENDANCE_SIZE_PT }}pt; vertical-align: middle;">{{ $item['model']->signed_at?->format('H:i') ?? '-' }}</td>
+                    <td style="border: 1px solid #000000; text-align: center; padding: {{ $attCellPadCompact }}; font-size: {{ DocumentLayout::ATTENDANCE_SIZE_PT }}pt; vertical-align: middle; white-space: nowrap;">{{ $item['model']->signed_at?->format('H:i') ?? '-' }}</td>
                 @endif
                 @if($config['show_selfie_photos'] ?? true)
-                    <td style="border: 1px solid #000000; text-align: center; vertical-align: middle; padding: 1.5pt;">
+                    <td style="border: 1px solid #000000; text-align: center; vertical-align: middle; padding: {{ $attCellPadCompact }};">
                         @if(!empty($item['selfie_base64']))
-                            <img src="{{ $item['selfie_base64'] }}" alt="Selfie" width="26" height="26" style="width: 26px; height: 26px; max-width: 26px; max-height: 26px; object-fit: cover; border-radius: 2px; border: 1px solid #cbd5e1; display: inline-block;">
+                            <img src="{{ $item['selfie_base64'] }}" alt="Selfie" width="{{ $attSelfiePx }}" height="{{ $attSelfiePx }}" style="width: {{ $attSelfiePx }}px; height: {{ $attSelfiePx }}px; max-width: {{ $attSelfiePx }}px; max-height: {{ $attSelfiePx }}px; object-fit: cover; border-radius: 2px; border: 0.75pt solid #cbd5e1; display: block; margin: 0 auto;">
                         @else
                             <span style="font-size: 7pt; color: #94a3b8; font-style: italic;">Tanpa Foto</span>
                         @endif
                     </td>
                 @endif
-                <td style="border: 1px solid #000000; text-align: center; vertical-align: middle; padding: 1.5pt;">
+                <td style="border: 1px solid #000000; text-align: center; vertical-align: middle; padding: {{ $attCellPadCompact }};">
                     @if(($config['show_attendee_signatures'] ?? true) && $item['sig_base64'])
-                        <img src="{{ $item['sig_base64'] }}" alt="TTD" width="75" height="22" style="width: 75px; height: 22px; max-height: 24px; max-width: 80px; object-fit: contain; display: block; margin: 0 auto; border: none;">
+                        <img src="{{ $item['sig_base64'] }}" alt="TTD" style="max-width: {{ $attSigW }}px; max-height: {{ $attSigH }}px; width: auto; height: auto; object-fit: contain; display: block; margin: 0 auto; border: none;">
                     @else
                         <span style="font-size: 7.5pt; color: #166534; font-weight: bold;">(HADIR)</span>
                     @endif

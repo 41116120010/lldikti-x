@@ -742,7 +742,13 @@
                         }
                         $presenceWidths['name'] = max(0, 100 - $presenceUsed).'%';
 
-                        $presenceHeaderPad = fn (string $side): string => '3pt '.$side;
+                        $presenceSelfiePx = \App\Support\DocumentLayout::ATTENDANCE_SELFIE_PX;
+                        $presenceSigW = \App\Support\DocumentLayout::ATTENDANCE_SIGNATURE_WIDTH_PX;
+                        $presenceSigH = \App\Support\DocumentLayout::ATTENDANCE_SIGNATURE_HEIGHT_PX;
+                        $presenceHeadPadText = \App\Support\DocumentLayout::ATTENDANCE_HEAD_PAD_Y_PT.'pt '.\App\Support\DocumentLayout::ATTENDANCE_TEXT_PAD_X_PT.'pt';
+                        $presenceHeadPadCompact = \App\Support\DocumentLayout::ATTENDANCE_HEAD_PAD_Y_PT.'pt '.\App\Support\DocumentLayout::ATTENDANCE_COMPACT_PAD_X_PT.'pt';
+                        $presenceCellPadText = \App\Support\DocumentLayout::ATTENDANCE_CELL_PAD_Y_PT.'pt '.\App\Support\DocumentLayout::ATTENDANCE_TEXT_PAD_X_PT.'pt';
+                        $presenceCellPadCompact = \App\Support\DocumentLayout::ATTENDANCE_CELL_PAD_Y_PT.'pt '.\App\Support\DocumentLayout::ATTENDANCE_COMPACT_PAD_X_PT.'pt';
                     @endphp
                     <table id="sheet-attendance-table" class="doc-spreadsheet-table attendance-table" width="100%" border="1" cellspacing="0" cellpadding="0" style="width: 100%; table-layout: fixed; border-collapse: collapse; border: {{ \App\Support\DocumentLayout::BORDER_PT }}px solid #{{ \App\Support\DocumentLayout::BORDER_COLOR }}; font-size: {{ \App\Support\DocumentLayout::ATTENDANCE_SIZE_PT }}pt; line-height: {{ \App\Support\DocumentLayout::ATTENDANCE_LINE_PT }}pt; font-family: Arial, Helvetica, sans-serif;">
                         <colgroup>
@@ -756,24 +762,24 @@
                         </colgroup>
                         <thead>
                             <tr style="background-color: #{{ \App\Support\DocumentLayout::ATTENDANCE_HEADER_FILL }};">
-                                <th style="text-align: center;">No</th>
-                                <th style="text-align: left;">Nama Lengkap</th>
-                                <th data-col="nip" style="text-align: left; white-space: nowrap; {{ ($config['show_nip'] ?? true) ? '' : 'display: none;' }}">NIP</th>
-                                <th data-col="unit" style="text-align: left; {{ ($config['show_unit'] ?? true) ? '' : 'display: none;' }}">Unit Kerja / Pokja</th>
-                                <th data-col="time" style="text-align: center; {{ ($config['show_attendance_time'] ?? true) ? '' : 'display: none;' }}">Waktu</th>
-                                <th data-col="photo" style="text-align: center; {{ ($config['show_selfie_photos'] ?? true) ? '' : 'display: none;' }}">Foto Kehadiran</th>
-                                <th style="text-align: center;">Tanda Tangan</th>
+                                <th data-col="no" style="text-align: center; vertical-align: middle; padding: {{ $presenceHeadPadCompact }};">No</th>
+                                <th data-col="name" style="text-align: left; vertical-align: middle; padding: {{ $presenceHeadPadText }};">Nama Lengkap</th>
+                                <th data-col="nip" style="text-align: left; vertical-align: middle; padding: {{ $presenceHeadPadText }}; white-space: nowrap; {{ ($config['show_nip'] ?? true) ? '' : 'display: none;' }}">NIP</th>
+                                <th data-col="unit" style="text-align: left; vertical-align: middle; padding: {{ $presenceHeadPadText }}; {{ ($config['show_unit'] ?? true) ? '' : 'display: none;' }}">Unit Kerja / Pokja</th>
+                                <th data-col="time" style="text-align: center; vertical-align: middle; padding: {{ $presenceHeadPadCompact }}; {{ ($config['show_attendance_time'] ?? true) ? '' : 'display: none;' }}">Waktu</th>
+                                <th data-col="photo" style="text-align: center; vertical-align: middle; padding: {{ $presenceHeadPadCompact }}; {{ ($config['show_selfie_photos'] ?? true) ? '' : 'display: none;' }}">Foto Kehadiran</th>
+                                <th data-col="sign" style="text-align: center; vertical-align: middle; padding: {{ $presenceHeadPadCompact }};">Tanda Tangan</th>
                             </tr>
                         </thead>
                         <tbody>
                             @forelse($attendances as $index => $att)
                                 <tr>
-                                    <td style="text-align: center; vertical-align: middle;">{{ $index + 1 }}</td>
-                                    <td style="vertical-align: middle; padding: 2pt 4pt;"><strong>{{ $att->user->name }}</strong></td>
-                                    <td data-col="nip" style="vertical-align: middle; padding: 2pt 3pt; white-space: nowrap; {{ ($config['show_nip'] ?? true) ? '' : 'display: none;' }}">{{ $att->user->nip }}</td>
-                                    <td data-col="unit" style="vertical-align: middle; padding: 2pt 3pt; {{ ($config['show_unit'] ?? true) ? '' : 'display: none;' }}">{{ $att->user->unit?->kode_unit ?? 'Pusat' }}</td>
-                                    <td data-col="time" style="text-align: center; vertical-align: middle; padding: 2pt 2pt; {{ ($config['show_attendance_time'] ?? true) ? '' : 'display: none;' }}">{{ $att->signed_at?->format('H:i') ?? '-' }}</td>
-                                    <td data-col="photo" style="text-align: center; vertical-align: middle; padding: 1.5pt; {{ ($config['show_selfie_photos'] ?? true) ? '' : 'display: none;' }}">
+                                    <td data-col="no" style="text-align: center; vertical-align: middle; padding: {{ $presenceCellPadCompact }};">{{ $index + 1 }}</td>
+                                    <td data-col="name" style="text-align: left; vertical-align: middle; padding: {{ $presenceCellPadText }}; overflow-wrap: break-word; word-break: break-word;"><strong>{{ $att->user->name }}</strong></td>
+                                    <td data-col="nip" style="text-align: left; vertical-align: middle; padding: {{ $presenceCellPadText }}; white-space: nowrap; {{ ($config['show_nip'] ?? true) ? '' : 'display: none;' }}">{{ $att->user->nip }}</td>
+                                    <td data-col="unit" style="text-align: left; vertical-align: middle; padding: {{ $presenceCellPadText }}; overflow-wrap: break-word; word-break: break-word; {{ ($config['show_unit'] ?? true) ? '' : 'display: none;' }}">{{ $att->user->unit?->kode_unit ?? 'Pusat' }}</td>
+                                    <td data-col="time" style="text-align: center; vertical-align: middle; padding: {{ $presenceCellPadCompact }}; white-space: nowrap; {{ ($config['show_attendance_time'] ?? true) ? '' : 'display: none;' }}">{{ $att->signed_at?->format('H:i') ?? '-' }}</td>
+                                    <td data-col="photo" style="text-align: center; vertical-align: middle; padding: {{ $presenceCellPadCompact }}; {{ ($config['show_selfie_photos'] ?? true) ? '' : 'display: none;' }}">
                                         @if($att->selfie_path)
                                             @can('view', $att)
                                                 <button
@@ -785,12 +791,12 @@
                                                     data-unit-name="{{ $att->user->unit?->kode_unit ? $att->user->unit->kode_unit . ' — ' . $att->user->unit->nama_unit : 'Tingkat Lembaga' }}"
                                                     data-signed-at="{{ $att->signed_at?->format('d/m/Y H:i:s') ?? '-' }} WIB"
                                                     data-ip-address="{{ $att->ip_address ?? '127.0.0.1' }}"
-                                                    class="inline-block p-0 m-0 border-0 bg-transparent cursor-pointer hover:opacity-80 transition"
+                                                    class="block mx-auto p-0 border-0 bg-transparent cursor-pointer hover:opacity-80 transition"
                                                     style="vertical-align: middle; line-height: 0;"
                                                     title="Klik untuk memverifikasi foto selfie {{ $att->user->name }}"
                                                     aria-label="Verifikasi foto selfie {{ $att->user->name }}"
                                                 >
-                                                    <img src="{{ route('attendances.selfie', $att) }}" alt="Selfie" width="26" height="26" style="width: 26px; height: 26px; object-fit: cover; border-radius: 2px; border: 1px solid #cbd5e1; display: inline-block; vertical-align: middle;">
+                                                    <img src="{{ route('attendances.selfie', $att) }}" alt="Selfie" width="{{ $presenceSelfiePx }}" height="{{ $presenceSelfiePx }}" style="width: {{ $presenceSelfiePx }}px; height: {{ $presenceSelfiePx }}px; object-fit: cover; border-radius: 2px; border: 0.75pt solid #cbd5e1; display: block; margin: 0 auto;">
                                                 </button>
                                             @else
                                                 <x-biometric-privacy-badge variant="avatar" size="sm" />
@@ -799,10 +805,10 @@
                                             <span style="font-size: 7pt; color: #94a3b8; font-style: italic;">Tanpa Foto</span>
                                         @endif
                                     </td>
-                                    <td style="text-align: center; vertical-align: middle; padding: 1.5pt;">
+                                    <td data-col="sign" style="text-align: center; vertical-align: middle; padding: {{ $presenceCellPadCompact }};">
                                         @if($att->signature_path)
                                             @can('view', $att)
-                                                <img class="attendee-sig-img" src="{{ route('attendances.signature', $att) }}" alt="TTD" width="75" height="22" style="width: 75px; height: 22px; max-height: 24px; object-fit: contain; display: {{ ($config['show_attendee_signatures'] ?? true) ? 'block' : 'none' }}; margin: 0 auto; border: none;">
+                                                <img class="attendee-sig-img" src="{{ route('attendances.signature', $att) }}" alt="TTD" width="{{ $presenceSigW }}" height="{{ $presenceSigH }}" style="max-width: {{ $presenceSigW }}px; max-height: {{ $presenceSigH }}px; width: auto; height: auto; object-fit: contain; display: {{ ($config['show_attendee_signatures'] ?? true) ? 'block' : 'none' }}; margin: 0 auto; border: none;">
                                                 <span class="attendee-sig-fallback" style="font-size: 7.5pt; color: #166534; font-weight: bold; display: {{ ($config['show_attendee_signatures'] ?? true) ? 'none' : 'inline' }};">(HADIR)</span>
                                             @else
                                                 <x-biometric-privacy-badge variant="pill" label="Dilindungi Privasi" />
@@ -1974,7 +1980,7 @@
             const signCol = attendanceTable.querySelector('col[data-col="sign"]');
             const nameCol = attendanceTable.querySelector('col[data-col="name"]');
             if (nameCol) {
-                let usedPct = (parseFloat(noCol?.dataset.colWidth) || 5) + (parseFloat(signCol?.dataset.colWidth) || 16);
+                let usedPct = (parseFloat(noCol?.dataset.colWidth) || 5) + (parseFloat(signCol?.dataset.colWidth) || 15);
                 Object.entries(colVisibility).forEach(([colKey, visible]) => {
                     if (visible) {
                         const c = attendanceTable.querySelector(`col[data-col="${colKey}"]`);

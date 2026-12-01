@@ -100,6 +100,7 @@
 
         table.attendance-table {
             width: 100%;
+            table-layout: fixed;
             border: 1pt solid #000000;
             margin-top: 0pt;
             font-family: {{ \App\Support\DocumentLayout::BODY_FONT_CSS }};
@@ -108,15 +109,16 @@
         }
 
         table.attendance-table th {
-            background-color: #f2f2f2;
+            background-color: #{{ \App\Support\DocumentLayout::ATTENDANCE_HEADER_FILL }};
             border: 1pt solid #000000;
-            padding: 3pt 2pt;
+            padding: {{ \App\Support\DocumentLayout::ATTENDANCE_HEAD_PAD_Y_PT }}pt {{ \App\Support\DocumentLayout::ATTENDANCE_COMPACT_PAD_X_PT }}pt;
             font-weight: bold;
+            vertical-align: middle;
         }
 
         table.attendance-table td {
             border: 1pt solid #000000;
-            padding: 2pt 3pt;
+            padding: {{ \App\Support\DocumentLayout::ATTENDANCE_CELL_PAD_Y_PT }}pt {{ \App\Support\DocumentLayout::ATTENDANCE_TEXT_PAD_X_PT }}pt;
             vertical-align: middle;
         }
 

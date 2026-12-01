@@ -380,10 +380,10 @@ class DocxExportService
 
         // Ruled: the PDF draws a 1 pt black grid on this table only.
         $table = $section->addTable($this->tableStyle(true, null, [
-            'cellMarginLeft' => 60,
-            'cellMarginRight' => 60,
-            'cellMarginTop' => 50,
-            'cellMarginBottom' => 50,
+            'cellMarginLeft' => DocumentLayout::ptToTwips(DocumentLayout::ATTENDANCE_DOCX_CELL_MARGIN_X_PT),
+            'cellMarginRight' => DocumentLayout::ptToTwips(DocumentLayout::ATTENDANCE_DOCX_CELL_MARGIN_X_PT),
+            'cellMarginTop' => DocumentLayout::ptToTwips(DocumentLayout::ATTENDANCE_DOCX_CELL_MARGIN_Y_PT),
+            'cellMarginBottom' => DocumentLayout::ptToTwips(DocumentLayout::ATTENDANCE_DOCX_CELL_MARGIN_Y_PT),
         ]));
         $header = $table->addRow(null, $this->rowStyle(true));
 
@@ -459,8 +459,11 @@ class DocxExportService
     {
         $row->addCell(
             $twips[$key],
-            ['shading' => ['fill' => DocumentLayout::ATTENDANCE_HEADER_FILL]]
-        )->addText($caption, ...$this->style(DocumentLayout::ATTENDANCE_SIZE_PT, true, null, $align));
+            [
+                'vAlign' => 'center',
+                'shading' => ['fill' => DocumentLayout::ATTENDANCE_HEADER_FILL],
+            ]
+        )->addText($caption, ...$this->style(DocumentLayout::ATTENDANCE_SIZE_PT, true, DocumentLayout::ATTENDANCE_LINE_PT, $align, false, 1.0, null, false, null, 1.0));
     }
 
     /**
@@ -471,7 +474,7 @@ class DocxExportService
     private function attendanceBodyCell(mixed $row, array $twips, string $key, string $text, string $align, bool $bold = false): void
     {
         $row->addCell($twips[$key], ['vAlign' => 'center'])
-            ->addText($text, ...$this->style(DocumentLayout::ATTENDANCE_SIZE_PT, $bold, null, $align));
+            ->addText($text, ...$this->style(DocumentLayout::ATTENDANCE_SIZE_PT, $bold, DocumentLayout::ATTENDANCE_LINE_PT, $align));
     }
 
     /**
@@ -487,8 +490,7 @@ class DocxExportService
 
         $twips = [
             'no' => $shareTwips($columns[0]),
-            // Guarantee ~24% (~2180 twips) for NIP so 18-digit NIPs stay on a single line with cell padding.
-            'nip' => max($shareTwips($columns[1]), (int) round($totalTwips * 0.2403)),
+            'nip' => $shareTwips($columns[1]),
             'unit' => $shareTwips($columns[2]),
             'time' => $shareTwips($columns[3]),
             'photo' => $shareTwips($columns[4]),
@@ -526,7 +528,10 @@ class DocxExportService
                 $sigBase64,
                 'png',
                 DocumentLayout::pxToPt(DocumentLayout::ATTENDANCE_SIGNATURE_WIDTH_PX),
-                DocumentLayout::pxToPt(DocumentLayout::ATTENDANCE_SIGNATURE_HEIGHT_PX)
+                DocumentLayout::pxToPt(DocumentLayout::ATTENDANCE_SIGNATURE_HEIGHT_PX),
+                'center',
+                null,
+                true
             );
 
             return;
