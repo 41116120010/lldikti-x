@@ -72,7 +72,7 @@
                     @elseif($agenda->pimpinan_id === $currentUser->id || $agenda->notulis_id === $currentUser->id)
                         <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-amber-200 bg-amber-900/50 border border-amber-500/40">
                             <span class="w-1.5 h-1.5 rounded-full bg-amber-400 {{ $agenda->status === 'ongoing' ? 'animate-pulse' : '' }}"></span>
-                            {{ $agenda->pimpinan_id === $currentUser->id ? 'Pemimpin Rapat Bertugas' : 'Notulis Rapat Bertugas' }}
+                            {{ $agenda->pimpinan_id === $currentUser->id ? 'Pemimpin Rapat' : 'Notulis Rapat' }}
                         </span>
                     @elseif($currentUser->isAdmin())
                         <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 bg-white/5 border border-white/10" title="Anda memantau agenda ini sebagai unit peserta/undangan (read-only)">

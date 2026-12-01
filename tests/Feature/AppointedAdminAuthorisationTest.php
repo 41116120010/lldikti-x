@@ -243,7 +243,8 @@ class AppointedAdminAuthorisationTest extends TestCase
         $showRes->assertSee('Kembali ke Dashboard');
         $showRes->assertSee('href="'.route('dashboard').'"', false);
         $showRes->assertDontSee('href="'.route('admin.agendas.index').'"', false);
-        $showRes->assertSee('Pemimpin Rapat Bertugas');
+        $showRes->assertSee('Pemimpin Rapat');
+        $showRes->assertDontSee('Pemimpin Rapat Bertugas');
         $showRes->assertSee('Edit Agenda');
         $showRes->assertSee('Mulai Rapat');
         $showRes->assertSee('Tugaskan Peran');
@@ -301,7 +302,8 @@ class AppointedAdminAuthorisationTest extends TestCase
         $notulisShowRes = $this->actingAs($staffNotulis)->get(route('admin.agendas.show', $agenda));
         $notulisShowRes->assertOk();
         $notulisShowRes->assertSee('Kembali ke Dashboard');
-        $notulisShowRes->assertSee('Notulis Rapat Bertugas');
+        $notulisShowRes->assertSee('Notulis Rapat');
+        $notulisShowRes->assertDontSee('Notulis Rapat Bertugas');
         $notulisShowRes->assertDontSee('Edit Agenda');
         $notulisShowRes->assertDontSee('Tutup Rapat &amp; Selesaikan', false);
 
