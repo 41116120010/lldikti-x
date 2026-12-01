@@ -935,8 +935,9 @@
     .office-paper-sheet.paper-a4 {
         width: 210mm;
         min-height: 297mm;
-        height: auto;
+        height: 297mm;
         max-width: 100%;
+        overflow: hidden;
     }
 
     /* Spreadsheet / Word Table Styles for Attendees */

@@ -9,6 +9,7 @@ use App\Http\Requests\Agenda\UpdateAgendaStatusRequest;
 use App\Http\Requests\Agenda\UpdateMinutesRequest;
 use App\Http\Requests\Agenda\UpdateRolesRequest;
 use App\Http\Requests\Agenda\UpdateSuratEdaranRequest;
+use App\Http\Requests\Agenda\UploadNotulenImageRequest;
 use App\Models\Agenda;
 use App\Models\AgendaDocumentation;
 use App\Models\Unit;
@@ -720,6 +721,42 @@ class AgendaController extends Controller
 
         return redirect($this->resolveAgendaDetailRoute($agenda))
             ->with('success', 'Notulensi dan pengaturan dokumen rapat berhasil disimpan.');
+    }
+
+    /**
+     * Upload an inline image embedded inside Notulensi or Kesimpulan rich-text paper.
+     */
+    public function uploadNotulenImage(UploadNotulenImageRequest $request, Agenda $agenda, AgendaService $agendaService): JsonResponse
+    {
+        try {
+            $uploaded = $agendaService->storeNotulenInlineImage(
+                agenda: $agenda,
+                file: $request->file('image'),
+                alt: $request->validated('alt'),
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Gambar berhasil disisipkan ke dokumen notulensi.',
+                'data' => $uploaded,
+            ], 201);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        } catch (\Throwable $e) {
+            Log::error('Gagal mengunggah gambar inline notulensi', [
+                'agenda_id' => $agenda->id,
+                'user_id' => Auth::id(),
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Terjadi kendala saat menyimpan gambar notulensi. Silakan coba kembali.',
+            ], 500);
+        }
     }
 
     /**

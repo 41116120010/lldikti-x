@@ -2,9 +2,11 @@
 
 namespace App\Support;
 
+use App\Services\WordExportService;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
+use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpWord\Element\AbstractContainer;
 use PhpOffice\PhpWord\PhpWord;
 use PhpOffice\PhpWord\SimpleType\TblWidth;
@@ -25,7 +27,7 @@ final class DocxHtmlRenderer
     private const MAX_LIST_DEPTH = 2;
 
     private const BLOCK_TAGS = [
-        'p', 'div', 'h2', 'h3', 'h4', 'ul', 'ol', 'blockquote', 'hr', 'table',
+        'p', 'div', 'h2', 'h3', 'h4', 'ul', 'ol', 'blockquote', 'hr', 'table', 'img',
     ];
 
     private const FONT_SIZE_MAP = [
@@ -252,7 +254,7 @@ final class DocxHtmlRenderer
                 $run = $container->addTextRun(self::paragraphStyle($options));
                 $font = self::baseFontStyle($options);
                 foreach ($inlineBuffer as $inlineNode) {
-                    self::appendInlineNode($run, $inlineNode, $font);
+                    self::appendInlineNode($run, $inlineNode, $font, $options);
                 }
                 $renderedAny = true;
             }
@@ -405,6 +407,7 @@ final class DocxHtmlRenderer
                     'requireParagraph' => true,
                     'allowNestedTables' => false,
                     'useNativeLists' => false,
+                    'maxImageWidthCm' => max(2.0, round(($cellWidthTwips / 566.929) - 0.35, 2)),
                 ]);
                 unset($cellOptions['linePt']);
 
@@ -473,6 +476,12 @@ final class DocxHtmlRenderer
      */
     private static function renderBlockElement(mixed $container, DOMElement $element, string $tag, array $options, bool $isLast): void
     {
+        if ($tag === 'img') {
+            self::renderImageElement($container, $element, $options, null, $isLast);
+
+            return;
+        }
+
         if ($tag === 'hr') {
             $container->addText(
                 '',
@@ -527,8 +536,19 @@ final class DocxHtmlRenderer
             foreach ($element->childNodes as $child) {
                 $children[] = $child;
             }
-            $childAlign = self::extractAlignment($element, $options['defaultAlign'] ?? 'both');
-            self::renderNodes($container, $children, array_merge($options, ['defaultAlign' => $childAlign]));
+            $explicitAlign = '';
+            if ($element->hasAttribute('style') && preg_match('/text-align\s*:\s*(left|center|right|justify|both)/i', $element->getAttribute('style'), $m)) {
+                $explicitAlign = strtolower($m[1]);
+            } elseif ($element->hasAttribute('align')) {
+                $explicitAlign = strtolower(trim($element->getAttribute('align')));
+            }
+            $nextOptions = $options;
+            if ($explicitAlign !== '') {
+                $normalizedExplicit = self::normalizeAlignment($explicitAlign);
+                $nextOptions['defaultAlign'] = $normalizedExplicit;
+                $nextOptions['explicitBlockAlign'] = $normalizedExplicit;
+            }
+            self::renderNodes($container, $children, $nextOptions);
 
             return;
         }
@@ -542,7 +562,7 @@ final class DocxHtmlRenderer
         $pStyle = self::paragraphStyle($options, align: $align, spaceBeforePt: 0.0, spaceAfterPt: $spaceAfter);
         $font = self::applyElementStyles(self::baseFontStyle($options), $element);
         $run = $container->addTextRun($pStyle);
-        self::appendInlineChildren($run, $element, $font);
+        self::appendInlineChildren($run, $element, $font, $options);
     }
 
     /**
@@ -600,7 +620,7 @@ final class DocxHtmlRenderer
                     $run = $container->addListItemRun($clampedDepth, $listStyleName, $pStyle);
                     if ($hasInline) {
                         foreach ($inlineChildren as $inlineChild) {
-                            self::appendInlineNode($run, $inlineChild, $font);
+                            self::appendInlineNode($run, $inlineChild, $font, $options);
                         }
                     } else {
                         $run->addText('', $font);
@@ -616,7 +636,7 @@ final class DocxHtmlRenderer
                     $run = $container->addTextRun($pStyle);
                     $run->addText(self::xmlSafe($prefix), $font);
                     foreach ($inlineChildren as $inlineChild) {
-                        self::appendInlineNode($run, $inlineChild, $font);
+                        self::appendInlineNode($run, $inlineChild, $font, $options);
                     }
                 }
             }
@@ -637,18 +657,20 @@ final class DocxHtmlRenderer
 
     /**
      * @param  array<string,mixed>  $fontStyle
+     * @param  array<string,mixed>  $options
      */
-    private static function appendInlineChildren(mixed $run, DOMNode $parent, array $fontStyle): void
+    private static function appendInlineChildren(mixed $run, DOMNode $parent, array $fontStyle, array $options = []): void
     {
         foreach ($parent->childNodes as $child) {
-            self::appendInlineNode($run, $child, $fontStyle);
+            self::appendInlineNode($run, $child, $fontStyle, $options);
         }
     }
 
     /**
      * @param  array<string,mixed>  $fontStyle
+     * @param  array<string,mixed>  $options
      */
-    private static function appendInlineNode(mixed $run, DOMNode $node, array $fontStyle): void
+    private static function appendInlineNode(mixed $run, DOMNode $node, array $fontStyle, array $options = []): void
     {
         if ($node->nodeType === XML_TEXT_NODE) {
             $raw = $node->nodeValue ?? '';
@@ -668,6 +690,22 @@ final class DocxHtmlRenderer
 
         if ($tag === 'br') {
             $run->addTextBreak();
+
+            return;
+        }
+
+        if ($tag === 'img') {
+            $resolved = self::resolveRenderableImage($node, $options);
+            if ($resolved !== null) {
+                try {
+                    $run->addImage($resolved['path'], [
+                        'width' => $resolved['widthPt'],
+                        'height' => $resolved['heightPt'],
+                    ]);
+                } catch (\Throwable) {
+                    // Omit unreadable image gracefully without aborting DOCX generation.
+                }
+            }
 
             return;
         }
@@ -692,7 +730,169 @@ final class DocxHtmlRenderer
             }
         }
 
-        self::appendInlineChildren($run, $node, $nextStyle);
+        self::appendInlineChildren($run, $node, $nextStyle, $options);
+    }
+
+    /**
+     * Render a standalone <img> block (including <p><img ...></p>) with aligned container paragraph.
+     *
+     * @param  array<string,mixed>  $options
+     */
+    private static function renderImageElement(mixed $container, DOMElement $imgNode, array $options, ?string $parentAlign = null, bool $isLast = false): void
+    {
+        $resolved = self::resolveRenderableImage($imgNode, $options);
+        if ($resolved === null) {
+            return;
+        }
+
+        $align = $parentAlign
+            ?? ($options['explicitBlockAlign'] ?? null)
+            ?? self::extractImageAlignment($imgNode);
+
+        if ($align === 'both') {
+            $align = 'center';
+        }
+
+        $pStyle = self::paragraphStyle(
+            $options,
+            align: $align,
+            spaceBeforePt: 2.0,
+            spaceAfterPt: $isLast ? 0.0 : (float) ($options['spaceAfterPt'] ?? 6.0)
+        );
+        $pStyle['keepLines'] = true;
+
+        try {
+            $run = $container->addTextRun($pStyle);
+            $run->addImage($resolved['path'], [
+                'width' => $resolved['widthPt'],
+                'height' => $resolved['heightPt'],
+            ]);
+        } catch (\Throwable) {
+            // Omit unreadable image gracefully without breaking document export.
+        }
+    }
+
+    /**
+     * Resolve a local public disk image path and scaled dimensions in points.
+     *
+     * @param  array<string,mixed>  $options
+     * @return array{path: string, widthPt: float, heightPt: float}|null
+     */
+    private static function resolveRenderableImage(DOMElement $imgNode, array $options): ?array
+    {
+        $safeSrc = Html::normalizeSafeImageSrc($imgNode->getAttribute('src'));
+        if ($safeSrc === null) {
+            return null;
+        }
+
+        $diskRelPath = ltrim(substr($safeSrc, strlen('/storage/')), '/');
+        if (! Storage::disk('public')->exists($diskRelPath)) {
+            return null;
+        }
+
+        $fullPath = Storage::disk('public')->path($diskRelPath);
+        if (! is_string($fullPath) || ! is_file($fullPath)) {
+            return null;
+        }
+
+        $info = @getimagesize($fullPath);
+        if (! is_array($info) || ($info[0] ?? 0) <= 0 || ($info[1] ?? 0) <= 0) {
+            return null;
+        }
+
+        [$origW, $origH, $imageType] = $info;
+        if (! in_array($imageType, [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true)) {
+            return null;
+        }
+
+        $renderPath = $fullPath;
+        if ($imageType === IMAGETYPE_WEBP) {
+            if (! extension_loaded('gd') || ! function_exists('imagecreatefromwebp')) {
+                return null;
+            }
+            $gdImg = @imagecreatefromwebp($fullPath);
+            if (! $gdImg) {
+                return null;
+            }
+            $tracked = [];
+            $tmpBase = WordExportService::createTempFile('siperapat_docx_webp_', $tracked);
+            if ($tmpBase === null) {
+                imagedestroy($gdImg);
+
+                return null;
+            }
+            $pngPath = $tmpBase.'.png';
+            imagesavealpha($gdImg, true);
+            $saved = @imagepng($gdImg, $pngPath, 6);
+            imagedestroy($gdImg);
+            @unlink($tmpBase);
+
+            if (! $saved || ! is_file($pngPath)) {
+                return null;
+            }
+
+            if (isset($options['tempFileCollector']) && is_callable($options['tempFileCollector'])) {
+                ($options['tempFileCollector'])($pngPath);
+            }
+            $renderPath = $pngPath;
+        }
+
+        $maxContentWidthCm = (float) ($options['maxImageWidthCm'] ?? $options['contentWidthCm'] ?? DocumentLayout::contentWidthCm());
+        $maxWidthPt = DocumentLayout::cmToPt($maxContentWidthCm);
+        $targetWidthPt = $maxWidthPt * 0.65;
+
+        $style = $imgNode->getAttribute('style');
+        if ($style !== '' && preg_match('/(?:^|;)\s*width\s*:\s*(\d{1,3}(?:\.\d+)?)%/i', $style, $m)) {
+            $pct = max(15.0, min(100.0, (float) $m[1]));
+            $targetWidthPt = $maxWidthPt * ($pct / 100.0);
+        } elseif ($style !== '' && preg_match('/(?:^|;)\s*width\s*:\s*(\d{2,4})px/i', $style, $m)) {
+            $targetWidthPt = min($maxWidthPt, max(45.0, DocumentLayout::pxToPt((float) $m[1])));
+        } elseif ($imgNode->hasAttribute('width') && preg_match('/^\d{2,4}$/', trim($imgNode->getAttribute('width')))) {
+            $targetWidthPt = min($maxWidthPt, max(45.0, DocumentLayout::pxToPt((float) $imgNode->getAttribute('width'))));
+        }
+
+        $targetWidthPt = min($maxWidthPt, max(36.0, $targetWidthPt));
+        $targetHeightPt = $targetWidthPt * ($origH / $origW);
+
+        // Keep tall portrait images inside a printable A4 page frame
+        $maxHeightPt = 500.0;
+        if ($targetHeightPt > $maxHeightPt) {
+            $scale = $maxHeightPt / $targetHeightPt;
+            $targetHeightPt = $maxHeightPt;
+            $targetWidthPt *= $scale;
+        }
+
+        return [
+            'path' => $renderPath,
+            'widthPt' => round($targetWidthPt, 1),
+            'heightPt' => round($targetHeightPt, 1),
+        ];
+    }
+
+    private static function extractImageAlignment(DOMElement $imgNode): string
+    {
+        $style = strtolower($imgNode->getAttribute('style'));
+        if (preg_match('/(?:^|;)\s*margin\s*:\s*([^;]+)/', $style, $m)) {
+            $parts = preg_split('/\s+/', trim($m[1])) ?: [];
+            if (count($parts) === 2 && $parts[1] === 'auto') {
+                return 'center';
+            }
+            if (count($parts) >= 4) {
+                $right = $parts[1];
+                $left = $parts[3];
+                if ($right === 'auto' && $left === 'auto') {
+                    return 'center';
+                }
+                if ($left === 'auto' && $right !== 'auto') {
+                    return 'right';
+                }
+                if ($right === 'auto' && $left !== 'auto') {
+                    return 'left';
+                }
+            }
+        }
+
+        return 'center';
     }
 
     /**
@@ -1115,7 +1315,8 @@ final class DocxHtmlRenderer
                 return true;
             }
             if ($node instanceof DOMElement) {
-                if (strtolower($node->tagName) === 'br' || trim($node->textContent) !== '') {
+                $tag = strtolower($node->tagName);
+                if ($tag === 'br' || $tag === 'img' || trim($node->textContent) !== '' || $node->getElementsByTagName('img')->length > 0) {
                     return true;
                 }
             }

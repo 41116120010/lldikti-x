@@ -83,6 +83,9 @@
     </script>
 
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+    <style>
+        .prose-gov img { max-width: 100%; height: auto; border-radius: 6px; margin-top: 6pt; margin-bottom: 6pt; }
+    </style>
 </head>
 <body class="bg-slate-50 text-slate-900 antialiased font-sans">
     <!-- Top Progress Bar for Seamless Page Transitions -->

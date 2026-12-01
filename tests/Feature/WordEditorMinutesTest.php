@@ -5,9 +5,14 @@ namespace Tests\Feature;
 use App\Models\Agenda;
 use App\Models\Unit;
 use App\Models\User;
+use App\Services\AgendaService;
+use App\Support\Html;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\Support\InspectsDocx;
 use Tests\TestCase;
+use ZipArchive;
 
 class WordEditorMinutesTest extends TestCase
 {
@@ -333,7 +338,11 @@ class WordEditorMinutesTest extends TestCase
         $response->assertSee('BERITA ACARA');
         $response->assertSee('I. NOTULENSI &amp; KESIMPULAN RAPAT', false);
         $response->assertSee('II. DAFTAR KEHADIRAN PESERTA');
-        $response->assertSee('LEMBAR PENGESAHAN BERITA ACARA', false);
+        $response->assertDontSee('LEMBAR PENGESAHAN BERITA ACARA');
+        $response->assertDontSee('attendance-annex-page-break');
+        $response->assertDontSee('Halaman Lampiran Baru — Daftar Kehadiran Peserta');
+        $response->assertSee('data-action="insertImage"', false);
+        $response->assertSee('notulen-editor-v2.js');
         $response->assertSee('Lampiran Foto');
 
         $content = $response->getContent();
@@ -439,10 +448,10 @@ class WordEditorMinutesTest extends TestCase
         $response = $this->actingAs($this->admin)->get(route('admin.agendas.notulen', $this->agenda));
 
         $response->assertOk();
-        // 1. Signature block exists as a modular wrapper inside document flow
+        // 1. Signature block exists as a modular wrapper inside document flow (without redundant standalone header)
         $response->assertSee('id="sheet-pengesahan-final"', false);
         $response->assertSee('class="sheet-signature-wrapper"', false);
-        $response->assertSee('id="sheet-signature-standalone-header"', false);
+        $response->assertDontSee('id="sheet-signature-standalone-header"', false);
 
         // 2. Signer roles & details are present
         $response->assertSee('id="sheet-signer1-role"', false);
@@ -662,5 +671,152 @@ class WordEditorMinutesTest extends TestCase
         $forceResponse->assertOk()
             ->assertJsonPath('success', true);
         $this->assertStringContainsString('Suntingan paksa menimpa versi lama.', $this->agenda->fresh()->notulensi);
+    }
+
+    public function test_authorized_user_can_upload_inline_notulen_image_and_save_in_minutes(): void
+    {
+        Storage::fake('public');
+
+        $file = UploadedFile::fake()->image('bagan-alur.png', 1600, 900);
+
+        $uploadResponse = $this->actingAs($this->admin)->postJson(
+            route('admin.agendas.notulen-images.store', $this->agenda),
+            [
+                'image' => $file,
+                'alt' => 'Bagan Alur Koordinasi',
+            ]
+        );
+
+        $uploadResponse->assertCreated()
+            ->assertJsonPath('success', true)
+            ->assertJsonStructure(['success', 'message', 'data' => ['path', 'url', 'width', 'height', 'alt']]);
+
+        $uploadedPath = (string) $uploadResponse->json('data.path');
+        $uploadedUrl = (string) $uploadResponse->json('data.url');
+
+        $this->assertStringStartsWith("agendas/{$this->agenda->id}/notulen_images/", $uploadedPath);
+        $this->assertStringStartsWith("/storage/agendas/{$this->agenda->id}/notulen_images/", $uploadedUrl);
+        Storage::disk('public')->assertExists($uploadedPath);
+        $this->assertLessThanOrEqual(1200, (int) $uploadResponse->json('data.width'));
+
+        $htmlWithImage = '<p>Berikut diagram alur kerja:</p><p style="text-align: center;"><img src="'.$uploadedUrl.'" alt="Bagan Alur Koordinasi" style="width: 65%; max-width: 100%; height: auto; display: block; margin: 6pt auto;"></p>';
+
+        $saveResponse = $this->actingAs($this->admin)->put(
+            route('admin.agendas.update-notulen', $this->agenda),
+            [
+                'notulensi' => $htmlWithImage,
+            ]
+        );
+
+        $saveResponse->assertRedirect(route('admin.agendas.show', $this->agenda));
+        $this->agenda->refresh();
+
+        $this->assertStringContainsString($uploadedUrl, $this->agenda->notulensi);
+        $this->assertStringNotContainsString('data:image/', $this->agenda->notulensi);
+    }
+
+    public function test_unauthorized_user_cannot_upload_inline_notulen_image(): void
+    {
+        Storage::fake('public');
+
+        $file = UploadedFile::fake()->image('unauthorized.png', 400, 300);
+
+        $response = $this->actingAs($this->staff)->postJson(
+            route('admin.agendas.notulen-images.store', $this->agenda),
+            ['image' => $file]
+        );
+
+        $response->assertForbidden();
+    }
+
+    public function test_sanitizer_rejects_external_data_uri_and_traversal_img_sources(): void
+    {
+        $validSrc = "/storage/agendas/{$this->agenda->id}/notulen_images/abc123DEF_image.png";
+        $rawHtml = '<p>Pembukaan</p>'
+            .'<img src="https://evil.test/tracker.png" alt="Evil">'
+            .'<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=">'
+            .'<img src="/storage/attendances/1/selfie.jpg">'
+            ."<img src=\"/storage/agendas/{$this->agenda->id}/notulen_images/../../secret.png\">"
+            .'<img src="'.$validSrc.'" alt="Valid" onerror="alert(1)" style="width: 65%; max-width: 100%; height: auto; display: block; margin: 6pt auto; position: fixed;">';
+
+        $sanitized = Html::sanitize($rawHtml);
+
+        $this->assertNotNull($sanitized);
+        $this->assertStringNotContainsString('evil.test', $sanitized);
+        $this->assertStringNotContainsString('data:image', $sanitized);
+        $this->assertStringNotContainsString('attendances/1/selfie.jpg', $sanitized);
+        $this->assertStringNotContainsString('secret.png', $sanitized);
+        $this->assertStringNotContainsString('onerror', $sanitized);
+        $this->assertStringNotContainsString('position:', $sanitized);
+        $this->assertStringContainsString('src="'.$validSrc.'"', $sanitized);
+        $this->assertStringContainsString('width: 65%', $sanitized);
+    }
+
+    public function test_inline_notulen_images_render_in_pdf_and_docx_exports(): void
+    {
+        Storage::fake('public');
+
+        $file = UploadedFile::fake()->image('grafik-kinerja.png', 800, 500);
+        $stored = app(AgendaService::class)->storeNotulenInlineImage($this->agenda, $file, 'Grafik Kinerja');
+
+        $this->agenda->update([
+            'notulensi' => '<p>Penjelasan grafik:</p><p style="text-align: center;"><img src="'.$stored['url'].'" alt="Grafik Kinerja" style="width: 65%; max-width: 100%; height: auto; display: block; margin: 6pt auto;"></p>',
+        ]);
+
+        // 1. Export HTML / PDF embeds image in-memory while DB remains relative URL
+        $pdfHtml = app(\App\Services\WordExportService::class)->generateDocumentContent($this->agenda->fresh(), [], 'plain');
+        $this->assertStringContainsString('data:image/png;base64,', $pdfHtml);
+        $this->assertStringContainsString($stored['url'], $this->agenda->fresh()->notulensi);
+
+        // 2. Native DOCX embeds inline image into word/media/ and produces valid document.xml
+        $docxBytes = app(\App\Services\DocxExportService::class)->exportBeritaAcara($this->agenda->fresh())->getContent();
+        $xml = $this->docxXml($docxBytes);
+        $this->assertStringContainsString('<v:imagedata', $xml);
+        $this->assertGreaterThanOrEqual(2, substr_count($xml, '<v:imagedata'));
+        $this->assertSame(0, preg_match_all('#</w:tbl>\s*<w:tbl>#', $xml));
+
+        $tmpZip = tempnam(sys_get_temp_dir(), 'docx_img_');
+        file_put_contents($tmpZip, $docxBytes);
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($tmpZip) === true);
+        $mediaEntries = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = $zip->getNameIndex($i);
+            if (is_string($name) && str_starts_with($name, 'word/media/')) {
+                $mediaEntries[] = $name;
+            }
+        }
+        $zip->close();
+        @unlink($tmpZip);
+
+        // Should include at least letterhead logo + inline notulensi image
+        $this->assertGreaterThanOrEqual(2, count($mediaEntries));
+    }
+
+    public function test_deleting_agenda_cleans_up_inline_notulen_images(): void
+    {
+        Storage::fake('public');
+
+        $deletableAgenda = Agenda::create([
+            'unit_id' => $this->agenda->unit_id,
+            'created_by' => $this->admin->id,
+            'judul_rapat' => 'Rapat Hapus Gambar Inline',
+            'slug' => 'rapat-hapus-gambar-'.uniqid(),
+            'deskripsi' => 'Uji cleanup berkas gambar inline.',
+            'tanggal' => now()->addDays(2)->toDateString(),
+            'waktu_mulai' => now()->addDays(2)->setTime(9, 0),
+            'waktu_selesai' => now()->addDays(2)->setTime(11, 0),
+            'tipe_rapat' => 'offline',
+            'lokasi_ruang' => 'Ruang Rapat 2',
+            'status' => 'scheduled',
+        ]);
+
+        $file = UploadedFile::fake()->image('lampiran-inline.png', 500, 400);
+        $stored = app(AgendaService::class)->storeNotulenInlineImage($deletableAgenda, $file);
+        Storage::disk('public')->assertExists($stored['path']);
+
+        app(AgendaService::class)->deleteAgenda($deletableAgenda, $this->admin);
+
+        Storage::disk('public')->assertMissing($stored['path']);
     }
 }

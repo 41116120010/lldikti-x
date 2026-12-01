@@ -579,6 +579,7 @@ class AgendaService
 
         Storage::disk('public')->deleteDirectory("documentations/{$agendaId}");
         Storage::disk('public')->deleteDirectory("attendances/{$agendaId}");
+        Storage::disk('public')->deleteDirectory("agendas/{$agendaId}");
 
         ActivityLogger::log(
             type: 'DELETE_AGENDA',
@@ -933,5 +934,99 @@ class AgendaService
         if ($filePathToDelete && Storage::disk('public')->exists($filePathToDelete)) {
             Storage::disk('public')->delete($filePathToDelete);
         }
+    }
+
+    /**
+     * Store an inline notulensi image on public disk (never persisted as base64 in DB),
+     * validating genuine raster headers and optionally downscaling wide images via GD.
+     *
+     * @return array{path: string, url: string, width: int, height: int, alt: string}
+     */
+    public function storeNotulenInlineImage(Agenda $agenda, UploadedFile $file, ?string $alt = null): array
+    {
+        $realPath = $file->getRealPath();
+        $raw = is_string($realPath) && is_file($realPath) ? @file_get_contents($realPath) : false;
+        if (! is_string($raw) || $raw === '') {
+            throw new \DomainException('Berkas gambar tidak dapat dibaca.');
+        }
+
+        $info = function_exists('getimagesizefromstring') ? @getimagesizefromstring($raw) : false;
+        if (! is_array($info) || ! isset($info[0], $info[1], $info[2])) {
+            throw new \DomainException('Berkas bukan gambar raster yang valid.');
+        }
+
+        [$origW, $origH, $imageType] = $info;
+        $extMap = [
+            IMAGETYPE_JPEG => 'jpg',
+            IMAGETYPE_PNG => 'png',
+            IMAGETYPE_WEBP => 'webp',
+        ];
+
+        if (! isset($extMap[$imageType]) || $origW <= 0 || $origH <= 0 || $origW > 4000 || $origH > 4000) {
+            throw new \DomainException('Format atau dimensi gambar tidak didukung (maksimal 4000 × 4000 piksel).');
+        }
+
+        $ext = $extMap[$imageType];
+        $finalW = (int) $origW;
+        $finalH = (int) $origH;
+        $payload = $raw;
+
+        if ($origW > 1200 && extension_loaded('gd')) {
+            $src = @imagecreatefromstring($raw);
+            if ($src) {
+                $targetW = 1200;
+                $targetH = max(1, (int) round(($origH / $origW) * $targetW));
+                $dst = imagecreatetruecolor($targetW, $targetH);
+
+                if ($dst) {
+                    if ($imageType === IMAGETYPE_PNG || $imageType === IMAGETYPE_WEBP) {
+                        imagealphablending($dst, false);
+                        imagesavealpha($dst, true);
+                        $transparent = imagecolorallocatealpha($dst, 255, 255, 255, 127);
+                        imagefill($dst, 0, 0, $transparent);
+                    }
+
+                    imagecopyresampled($dst, $src, 0, 0, 0, 0, $targetW, $targetH, $origW, $origH);
+
+                    ob_start();
+                    $encodedOk = match ($imageType) {
+                        IMAGETYPE_PNG => imagepng($dst, null, 6),
+                        IMAGETYPE_WEBP => function_exists('imagewebp')
+                            ? imagewebp($dst, null, 82)
+                            : imagepng($dst, null, 6),
+                        default => imagejpeg($dst, null, 82),
+                    };
+                    $resized = ob_get_clean();
+                    imagedestroy($dst);
+
+                    if ($encodedOk && is_string($resized) && $resized !== '') {
+                        $payload = $resized;
+                        $finalW = $targetW;
+                        $finalH = $targetH;
+                        if ($imageType === IMAGETYPE_WEBP && ! function_exists('imagewebp')) {
+                            $ext = 'png';
+                        }
+                    }
+                }
+
+                imagedestroy($src);
+            }
+        }
+
+        $relativePath = "agendas/{$agenda->id}/notulen_images/".Str::random(40).'.'.$ext;
+        if (! Storage::disk('public')->put($relativePath, $payload)) {
+            throw new \RuntimeException('Gagal menyimpan berkas gambar ke penyimpanan publik.');
+        }
+
+        $cleanAlt = trim(strip_tags((string) $alt));
+        $cleanAlt = preg_replace('/[\x00-\x1F\x7F]/u', '', $cleanAlt) ?? '';
+
+        return [
+            'path' => $relativePath,
+            'url' => '/storage/'.$relativePath,
+            'width' => $finalW,
+            'height' => $finalH,
+            'alt' => mb_substr($cleanAlt !== '' ? $cleanAlt : 'Gambar Notulensi', 0, 200),
+        ];
     }
 }

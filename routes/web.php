@@ -84,6 +84,9 @@ Route::middleware(['auth', EnsureAccountIsActive::class])->group(function () {
         Route::post('/{agenda}/participants', [AgendaController::class, 'addParticipants'])->name('add-participants');
         Route::get('/{agenda}/notulen', [AgendaController::class, 'notulen'])->name('notulen');
         Route::put('/{agenda}/notulen', [AgendaController::class, 'updateNotulen'])->name('update-notulen');
+        Route::post('/{agenda}/notulen/images', [AgendaController::class, 'uploadNotulenImage'])
+            ->middleware('throttle:30,1')
+            ->name('notulen-images.store');
         Route::delete('/{agenda}/documentations/{documentation}', [AgendaController::class, 'deleteDocumentation'])->name('delete-documentation');
         Route::get('/{agenda}/surat-edaran', [AgendaController::class, 'suratEdaran'])->name('surat-edaran');
         Route::put('/{agenda}/surat-edaran', [AgendaController::class, 'updateSuratEdaran'])->name('update-surat-edaran');

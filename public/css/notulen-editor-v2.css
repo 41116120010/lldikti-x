@@ -1,0 +1,76 @@
+/* Notulensi Document Editor V2 — True Multi-Page A4 Layout & Inline Image Styles */
+
+#office-workstation .office-paper-sheet.paper-a4 {
+    width: 210mm;
+    height: 297mm;
+    min-height: 297mm;
+    max-width: 100%;
+    padding: 10mm 20mm 24mm 30mm;
+    overflow: hidden;
+    position: relative;
+    box-sizing: border-box;
+}
+
+#office-workstation .office-paper-sheet.paper-a4 .doc-running-footer {
+    position: absolute !important;
+    bottom: 8mm !important;
+    left: 30mm !important;
+    right: 20mm !important;
+    height: 20px;
+    margin: 0 !important;
+    background: #ffffff;
+    z-index: 10;
+}
+
+#office-workstation .office-editable-continuation {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 12pt;
+    line-height: 1.15;
+    text-align: justify;
+    background: #fafafa;
+    border: 1pt solid #000000;
+    border-radius: 0;
+    padding: 3pt 5pt;
+    min-height: 44px;
+}
+
+#office-workstation .office-continuation-label {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #475569;
+    margin-bottom: 4pt;
+}
+
+/* Inline Image Styling inside Paper Editor */
+#office-workstation .office-editable-box img {
+    max-width: 100%;
+    max-height: 185mm;
+    height: auto;
+    display: block;
+    margin: 6pt auto;
+    border-radius: 2px;
+    cursor: pointer;
+    transition: outline 0.12s ease, opacity 0.12s ease;
+}
+
+#office-workstation .office-editable-box img.is-selected-image {
+    outline: 2px solid #1e3a8a;
+    outline-offset: 2px;
+}
+
+#office-workstation .doc-split-table-thead th {
+    background-color: #f1f5f9 !important;
+}
+
+@media print {
+    #office-workstation .office-paper-sheet.paper-a4 {
+        height: auto;
+        min-height: 297mm;
+        overflow: visible;
+    }
+
+    #office-workstation .office-page-separator {
+        display: none !important;
+    }
+}

@@ -226,6 +226,12 @@
             background-color: #f1f5f9;
             font-weight: bold;
         }
+        .prose-gov img {
+            max-width: 100%;
+            height: auto;
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
     </style>
 </head>
 <body>

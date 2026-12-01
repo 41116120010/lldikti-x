@@ -1986,8 +1986,6 @@ const OfficeWorkstation = {
                     // 4. Flow Signature Block (#sheet-pengesahan-final) immediately after Notulensi & Kesimpulan
                     if (sigWrapper) {
                         const targetSheet = getLastSheet();
-                        const standaloneHeader = sigWrapper.querySelector('#sheet-signature-standalone-header');
-                        if (standaloneHeader) standaloneHeader.style.display = 'none';
 
                         appendToSheet(targetSheet, sigWrapper);
 
@@ -1995,13 +1993,12 @@ const OfficeWorkstation = {
                             if (sigWrapper.parentNode) sigWrapper.parentNode.removeChild(sigWrapper);
 
                             if (continuationContainer.querySelectorAll('.office-paper-sheet').length > 0) {
-                                continuationContainer.appendChild(createPageSeparator('Lembar Pengesahan'));
+                                continuationContainer.appendChild(createPageSeparator(`Halaman ${curPage}`));
                             }
 
                             const sigSheet = createContinuationSheet(curPage);
                             continuationContainer.appendChild(sigSheet);
                             appendToSheet(sigSheet, sigWrapper);
-                            if (standaloneHeader) standaloneHeader.style.display = 'block';
                             curPage++;
                         }
                     }

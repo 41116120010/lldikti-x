@@ -5,46 +5,7 @@
 @section('subtitle', 'Agenda: ' . $agenda->judul_rapat)
 
 @section('content')
-<style>
-    .sheet-attendance-annex {
-        margin-top: 18pt;
-        padding-top: 12pt;
-        border-top: 1.5pt dashed #94a3b8;
-    }
-    .attendance-annex-page-break {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        margin-bottom: 10pt;
-        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-        color: #475569;
-    }
-    .attendance-annex-page-break::before,
-    .attendance-annex-page-break::after {
-        content: "";
-        flex: 1;
-        height: 1px;
-        background-color: #cbd5e1;
-    }
-    @media print {
-        #sheet-seksi-2-wrapper,
-        .sheet-attendance-annex {
-            page-break-before: always !important;
-            break-before: page !important;
-            margin-top: 0 !important;
-            padding-top: 0 !important;
-            border-top: none !important;
-        }
-        .attendance-annex-page-break {
-            display: none !important;
-        }
-    }
-</style>
+<link rel="stylesheet" href="{{ asset('css/notulen-editor-v2.css') }}?v={{ file_exists(public_path('css/notulen-editor-v2.css')) ? filemtime(public_path('css/notulen-editor-v2.css')) : '1' }}">
 @php
     $defaultBundledLogoUrl = asset('images/tut-wuri-handayani-kop.png');
     $currentSavedLogoUrl = (!empty($config['custom_logo_path']) && Storage::disk('public')->exists($config['custom_logo_path']))
@@ -54,11 +15,13 @@
 <div
     id="office-workstation"
     class="space-y-4"
+    data-initialized="true"
     data-agenda-id="{{ $agenda->id }}"
     data-updated-at="{{ $agenda->updated_at?->toIso8601String() ?? '' }}"
     data-agenda-title="{{ $agenda->judul_rapat }}"
     data-default-logo-src="{{ $defaultBundledLogoUrl }}"
     data-current-logo-src="{{ $currentSavedLogoUrl }}"
+    data-image-upload-url="{{ route('admin.agendas.notulen-images.store', $agenda) }}"
 >
     <!-- 1. Workstation Top Control Bar -->
     <div class="bg-white border border-slate-300 rounded-2xl p-3 sm:p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
@@ -378,10 +341,26 @@
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" x2="21" y1="9" y2="9"/><line x1="3" x2="21" y1="15" y2="15"/><line x1="9" x2="9" y1="3" y2="21"/><line x1="15" x2="15" y1="3" y2="21"/></svg>
             </button>
             <div class="word-table-picker"></div>
+            <button type="button" class="word-btn" data-action="insertImage" title="Sisipkan Gambar ke Kertas (JPEG/PNG/WebP, maks 2 MB)">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+            </button>
+            <input type="file" id="word-inline-image-input" accept="image/jpeg,image/png,image/webp" class="hidden" aria-hidden="true">
+            <span id="word-image-upload-status" class="hidden text-[11px] font-semibold text-blue-700 px-2">Mengunggah gambar...</span>
             <button type="button" class="word-btn !w-auto px-2 gap-1 text-[11px] font-bold text-slate-700" data-action="insertTemplate" title="Sisipkan Kerangka Cepat Notulensi Resmi">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
                 <span class="hidden md:inline">Kerangka Cepat</span>
             </button>
+        </div>
+
+        <!-- Contextual Image Controls (active when an inline image in paper is clicked) -->
+        <div id="word-image-context-group" class="word-btn-group hidden" role="group" aria-label="Pengaturan Gambar Inline">
+            <button type="button" class="word-btn !w-auto px-1.5 text-[10px] font-bold" data-action="imgSize" data-size="40%" title="Ukuran Gambar Kecil (40%)">40%</button>
+            <button type="button" class="word-btn !w-auto px-1.5 text-[10px] font-bold" data-action="imgSize" data-size="65%" title="Ukuran Gambar Sedang (65%)">65%</button>
+            <button type="button" class="word-btn !w-auto px-1.5 text-[10px] font-bold" data-action="imgSize" data-size="100%" title="Ukuran Gambar Penuh (100%)">100%</button>
+            <button type="button" class="word-btn !w-auto px-1.5 text-[10px] font-bold" data-action="imgAlign" data-align="left" title="Rata Kiri Gambar">Kiri</button>
+            <button type="button" class="word-btn !w-auto px-1.5 text-[10px] font-bold" data-action="imgAlign" data-align="center" title="Rata Tengah Gambar">Tengah</button>
+            <button type="button" class="word-btn !w-auto px-1.5 text-[10px] font-bold" data-action="imgAlign" data-align="right" title="Rata Kanan Gambar">Kanan</button>
+            <button type="button" class="word-btn !w-auto px-1.5 text-[10px] font-bold text-rose-700" data-action="imgRemove" title="Hapus Gambar dari Kertas">Hapus</button>
         </div>
 
         <!-- Contextual Table Row/Column Controls (active when cursor inside a table cell) -->
@@ -593,16 +572,6 @@
                             <p id="sheet-closing-ba-text" style="margin: 0; text-indent: 24pt;">{{ $config['penutup'] ?? 'Demikian Berita Acara rapat ini dibuat dengan sebenarnya untuk dapat dipergunakan sebagaimana mestinya.' }}</p>
                         </div>
 
-                        <!-- Header if on standalone page -->
-                        <div id="sheet-signature-standalone-header" style="display: none; text-align: center; margin-bottom: 8pt; padding-bottom: 4pt; border-bottom: 1.5pt solid #000;">
-                            <h2 style="font-size: 11pt; font-weight: bold; text-transform: uppercase; margin: 0; font-family: Arial, Helvetica, sans-serif;">
-                                LEMBAR PENGESAHAN BERITA ACARA
-                            </h2>
-                            <div style="font-size: 8.5pt; color: #334155; margin-top: 2pt; font-family: Arial, Helvetica, sans-serif;">
-                                Pelaksanaan: {{ $agenda->waktu_mulai->translatedFormat('d F Y') }} &bull; Format: {{ ucfirst($agenda->tipe_rapat) }}
-                            </div>
-                        </div>
-
                         <!-- Tanda Tangan Pengesahan. Satu loop untuk semua penanda
                              tangan, dengan tiga baris: label, tanda tangan, nama. -->
                         @php
@@ -740,8 +709,7 @@
                     </div>
 
                     <!-- Seksi II: Daftar Kehadiran Peserta (Spreadsheet / Word Table, Halaman Lampiran Baru) -->
-                    <div id="sheet-seksi-2-wrapper" class="sheet-attendance-annex" style="page-break-before: always; break-before: page; {{ ($config['show_attendees'] ?? true) ? '' : 'display: none;' }}">
-                    <div class="attendance-annex-page-break" aria-hidden="true">Halaman Lampiran Baru — Daftar Kehadiran Peserta</div>
+                    <div id="sheet-seksi-2-wrapper" style="page-break-before: always; break-before: page; {{ ($config['show_attendees'] ?? true) ? '' : 'display: none;' }}">
                     <div id="sheet-seksi-2-container" class="section-title" style="font-size: {{ \App\Support\DocumentLayout::SECTION_SIZE_PT }}pt; font-weight: bold; margin: 0 0 {{ \App\Support\DocumentLayout::SECTION_GAP_BOTTOM_PT }}pt 0; text-transform: uppercase; font-family: Arial, Helvetica, sans-serif;">
                         II. DAFTAR KEHADIRAN PESERTA ({{ $attendances->count() }} Orang)
                     </div>
@@ -2300,4 +2268,5 @@
 
 @include('attendances.partials.selfie_preview_modal')
 @include('agendas.partials.documentation_preview_modal')
+<script src="{{ asset('js/notulen-editor-v2.js') }}?v={{ file_exists(public_path('js/notulen-editor-v2.js')) ? filemtime(public_path('js/notulen-editor-v2.js')) : '1' }}"></script>
 @endsection

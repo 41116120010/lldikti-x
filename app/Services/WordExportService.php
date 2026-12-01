@@ -240,6 +240,8 @@ class WordExportService
             'pimpinanSigBase64' => $pimpinanSigBase64,
             'notulisSigBase64' => $notulisSigBase64,
             'signer3SigBase64' => $signer3SigBase64,
+            'exportNotulensiHtml' => $this->embedInlineNotulenImages($agenda->formatted_notulensi),
+            'exportKesimpulanHtml' => $this->embedInlineNotulenImages($agenda->formatted_kesimpulan),
             'generatedAt' => now(),
         ];
     }
@@ -463,5 +465,58 @@ class WordExportService
 
             return null;
         }
+    }
+
+    /**
+     * Resolve local /storage/agendas/{id}/notulen_images/... <img> sources in-memory
+     * to optimized RFC 2397 data URIs so Dompdf (with remote requests disabled) and
+     * Word HTML exports render inline notulensi images cleanly without storing base64 in DB.
+     */
+    protected function embedInlineNotulenImages(?string $html): ?string
+    {
+        if ($html === null || trim($html) === '' || stripos($html, '<img') === false) {
+            return $html;
+        }
+
+        $result = preg_replace_callback(
+            '/<img\b([^>]*)>/i',
+            function (array $matches): string {
+                $attrs = $matches[1] ?? '';
+                if (! preg_match('/\bsrc\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $attrs, $srcMatch)) {
+                    return '';
+                }
+
+                $rawSrc = $srcMatch[1] !== '' ? $srcMatch[1] : ($srcMatch[2] ?? '');
+                $safeSrc = \App\Support\Html::normalizeSafeImageSrc($rawSrc);
+                if ($safeSrc === null) {
+                    return '';
+                }
+
+                $diskRelPath = ltrim(substr($safeSrc, strlen('/storage/')), '/');
+                if (! Storage::disk('public')->exists($diskRelPath)) {
+                    return '';
+                }
+
+                $raw = Storage::disk('public')->get($diskRelPath);
+                $format = str_ends_with(strtolower($diskRelPath), '.png') ? 'png' : 'jpeg';
+                $dataUri = $this->optimizeAndEncodeImage($raw, 900, $format, 82);
+
+                if ($dataUri === null) {
+                    return '';
+                }
+
+                $updatedAttrs = preg_replace(
+                    '/\bsrc\s*=\s*(?:"[^"]*"|\'[^\']*\')/i',
+                    'src="'.e($dataUri).'"',
+                    $attrs,
+                    1
+                );
+
+                return '<img'.$updatedAttrs.'>';
+            },
+            $html
+        );
+
+        return is_string($result) ? $result : $html;
     }
 }

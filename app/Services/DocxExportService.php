@@ -886,6 +886,10 @@ class DocxExportService
             'defaultAlign' => 'both',
             'spaceAfterPt' => 4.0,
             'useNativeLists' => true,
+            'contentWidthCm' => DocumentLayout::contentWidthCm(),
+            'tempFileCollector' => function (string $path): void {
+                $this->temporaryFiles[] = $path;
+            },
         ];
 
         $tableOptions = [
@@ -893,6 +897,10 @@ class DocxExportService
             'fontSizePt' => DocumentLayout::BODY_SIZE_PT,
             'lineHeight' => 1.15,
             'defaultAlign' => 'both',
+            'contentWidthCm' => DocumentLayout::contentWidthCm(),
+            'tempFileCollector' => function (string $path): void {
+                $this->temporaryFiles[] = $path;
+            },
         ];
 
         $lastIndex = count($segments) - 1;

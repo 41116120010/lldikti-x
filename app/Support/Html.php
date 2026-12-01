@@ -36,7 +36,7 @@ final class Html
     private const ALLOWED_TAGS = [
         'p', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'del', 'strike',
         'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'blockquote', 'hr',
-        'div', 'span', 'font', 'a', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+        'div', 'span', 'font', 'a', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
         'sup', 'sub',
     ];
 
@@ -81,6 +81,11 @@ final class Html
     ];
 
     /**
+     * Strict regex matching locally uploaded inline notulensi images.
+     */
+    private const INLINE_IMAGE_SRC_REGEX = '#^/storage/agendas/\d+/notulen_images/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$#i';
+
+    /**
      * URL schemes a link may use. Anything else — javascript:, data:, vbscript: —
      * is stripped, so the link survives but the payload does not.
      */
@@ -98,8 +103,8 @@ final class Html
     private const ALLOWED_STYLE_PROPERTIES = [
         'color', 'background-color', 'text-align',
         'font-family', 'font-size', 'font-weight', 'font-style', 'text-decoration',
-        'line-height', 'width', 'border', 'border-collapse',
-        'padding', 'padding-left', 'margin',
+        'line-height', 'width', 'max-width', 'height', 'display',
+        'border', 'border-collapse', 'padding', 'padding-left', 'margin',
     ];
 
     /**
@@ -207,6 +212,20 @@ final class Html
                 continue;
             }
 
+            if ($tag === 'img') {
+                $rawSrc = $child->getAttribute('src');
+                $safeSrc = self::normalizeSafeImageSrc($rawSrc);
+                if ($safeSrc === null) {
+                    $node->removeChild($child);
+                    $modified = true;
+                    continue;
+                }
+                if ($safeSrc !== $rawSrc) {
+                    $child->setAttribute('src', $safeSrc);
+                    $modified = true;
+                }
+            }
+
             self::filterAttributes($child, $modified);
             self::scrub($child, $modified);
         }
@@ -230,7 +249,7 @@ final class Html
             $name = strtolower($name);
 
             if ($name === 'style') {
-                $safe = self::filterStyle((string) $value);
+                $safe = self::filterStyle((string) $value, $tag);
 
                 if ($safe === null) {
                     $element->removeAttribute('style');
@@ -240,6 +259,41 @@ final class Html
                     $modified = true;
                 }
 
+                continue;
+            }
+
+            if ($tag === 'img') {
+                if ($name === 'src') {
+                    // Validated and normalised in scrub().
+                    continue;
+                }
+                if ($name === 'alt') {
+                    $cleanAlt = mb_substr(trim((string) (preg_replace('/[\x00-\x1F\x7F]/u', '', (string) $value) ?? '')), 0, 200);
+                    if ($cleanAlt === '') {
+                        $element->removeAttribute('alt');
+                        $modified = true;
+                    } elseif ($cleanAlt !== (string) $value) {
+                        $element->setAttribute('alt', $cleanAlt);
+                        $modified = true;
+                    }
+                    continue;
+                }
+                if ($name === 'width' || $name === 'height') {
+                    if (preg_match('/^\d{1,4}$/', trim((string) $value))) {
+                        $num = max(1, min(1200, (int) trim((string) $value)));
+                        if ((string) $num !== (string) $value) {
+                            $element->setAttribute($name, (string) $num);
+                            $modified = true;
+                        }
+                        continue;
+                    }
+                    $element->removeAttribute($name);
+                    $modified = true;
+                    continue;
+                }
+
+                $element->removeAttribute($name);
+                $modified = true;
                 continue;
             }
 
@@ -326,9 +380,51 @@ final class Html
     }
 
     /**
+     * Normalise and verify an inline notulensi image source path.
+     * Accepts only relative /storage/agendas/{id}/notulen_images/{hash}.{jpg|jpeg|png|webp}
+     * (or an absolute URL targeting the current application host with that exact path).
+     */
+    public static function normalizeSafeImageSrc(?string $src): ?string
+    {
+        $src = trim((string) $src);
+        if ($src === '') {
+            return null;
+        }
+
+        if (preg_match('/[\x00-\x1F\x7F]/', $src) || str_contains($src, '..') || str_contains($src, '\\')) {
+            return null;
+        }
+
+        $path = $src;
+        if (preg_match('#^https?://#i', $src)) {
+            $parsed = @parse_url($src);
+            if (! is_array($parsed) || empty($parsed['host']) || empty($parsed['path'])) {
+                return null;
+            }
+
+            $allowedHosts = array_values(array_unique(array_filter([
+                parse_url((string) config('app.url'), PHP_URL_HOST),
+                ! app()->runningInConsole() ? request()?->getHost() : null,
+            ], static fn ($h): bool => is_string($h) && $h !== '')));
+
+            if ($allowedHosts === [] || ! in_array(strtolower((string) $parsed['host']), array_map('strtolower', $allowedHosts), true)) {
+                return null;
+            }
+
+            $path = (string) $parsed['path'];
+        }
+
+        if (! preg_match(self::INLINE_IMAGE_SRC_REGEX, $path)) {
+            return null;
+        }
+
+        return $path;
+    }
+
+    /**
      * Keep only the permitted CSS declarations, and only with safe values.
      */
-    private static function filterStyle(?string $style): ?string
+    private static function filterStyle(?string $style, string $tag = ''): ?string
     {
         if ($style === null || trim($style) === '') {
             return null;
@@ -348,7 +444,7 @@ final class Html
                 continue;
             }
 
-            $value = self::sanitizeStyleValue($property, $value);
+            $value = self::sanitizeStyleValue($property, $value, $tag);
 
             if ($value !== null) {
                 $safe[] = $property . ': ' . $value;
@@ -362,12 +458,27 @@ final class Html
      * Reject any value that could reference an external resource or run code,
      * then confirm the value fits the property it was declared on.
      */
-    private static function sanitizeStyleValue(string $property, string $value): ?string
+    private static function sanitizeStyleValue(string $property, string $value, string $tag = ''): ?string
     {
         // url(), expression(), @import, data: URIs and HTML entities have no
         // legitimate use in a meeting minute.
         if (preg_match('/(url\s*\(|expression\s*\(|@import|javascript:|data:|&#)/i', $value)) {
             return null;
+        }
+
+        if ($tag === 'img') {
+            return match ($property) {
+                'width' => self::sanitizeImageWidth($value),
+                'max-width' => strtolower(trim($value)) === '100%' ? '100%' : null,
+                'height' => strtolower(trim($value)) === 'auto' ? 'auto' : null,
+                'display' => in_array(strtolower(trim($value)), ['block', 'inline-block'], true)
+                    ? strtolower(trim($value))
+                    : null,
+                'margin' => preg_match('/^(?:0|auto|\d{1,2}(?:px|pt))(?:\s+(?:0|auto|\d{1,2}(?:px|pt))){0,3}$/i', trim($value))
+                    ? preg_replace('/\s+/', ' ', strtolower(trim($value)))
+                    : null,
+                default => null,
+            };
         }
 
         return match ($property) {
@@ -394,6 +505,23 @@ final class Html
             'border' => preg_match('/^[0-9a-zA-Z\s\.#%(),\-]{1,60}$/', $value) ? $value : null,
             default => null,
         };
+    }
+
+    private static function sanitizeImageWidth(string $value): ?string
+    {
+        $v = strtolower(trim($value));
+        if (preg_match('/^(\d{1,3}(?:\.\d+)?)%$/', $v, $m)) {
+            $pct = max(15.0, min(100.0, (float) $m[1]));
+
+            return rtrim(rtrim(number_format($pct, 2, '.', ''), '0'), '.').'%';
+        }
+        if (preg_match('/^(\d{2,3})px$/', $v, $m)) {
+            $px = max(60, min(650, (int) $m[1]));
+
+            return $px.'px';
+        }
+
+        return null;
     }
 
     /**
@@ -438,6 +566,22 @@ final class Html
                 $url = $m[2] ?? $m[3] ?? '';
 
                 return self::isSafeHref($url) ? ' href="' . htmlspecialchars($url, ENT_QUOTES) . '"' : '';
+            },
+            (string) $clean
+        );
+
+        $clean = preg_replace_callback(
+            '/<img\b[^>]*>/i',
+            static function (array $m): string {
+                if (preg_match('/\ssrc\s*=\s*("([^"]*)"|\'([^\']*)\')/i', $m[0], $srcMatch)) {
+                    $rawSrc = $srcMatch[2] ?? $srcMatch[3] ?? '';
+                    $safeSrc = self::normalizeSafeImageSrc($rawSrc);
+                    if ($safeSrc !== null) {
+                        return '<img src="' . htmlspecialchars($safeSrc, ENT_QUOTES) . '">';
+                    }
+                }
+
+                return '';
             },
             (string) $clean
         );
