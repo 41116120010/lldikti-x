@@ -172,6 +172,18 @@ class WordEditorMinutesTest extends TestCase
         $response->assertDontSee('PENGOLAH KATA RESMI');
         $response->assertDontSee('Standar Tata Naskah Dinas');
         $response->assertDontSee('Siap Disimpan');
+
+        // Verify sticky ribbon houses Simpan Draf and Simpan & Selesai actions
+        $html = $response->getContent();
+        $ribbonStart = strpos($html, 'class="word-editor-ribbon');
+        $formStart = strpos($html, 'id="notulen-form"');
+        $this->assertNotFalse($ribbonStart);
+        $this->assertNotFalse($formStart);
+        $ribbonSlice = substr($html, $ribbonStart, $formStart - $ribbonStart);
+        $this->assertStringContainsString('id="word-ribbon-save-actions"', $ribbonSlice);
+        $this->assertStringContainsString('id="btn-save-draft-ajax"', $ribbonSlice);
+        $this->assertStringContainsString('Simpan Draf', $ribbonSlice);
+        $this->assertStringContainsString('Simpan &amp; Selesai', $ribbonSlice);
     }
 
     public function test_dedicated_notulen_page_contains_photo_preview_dropzone_and_grid(): void

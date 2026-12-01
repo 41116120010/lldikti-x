@@ -63,6 +63,22 @@
     background-color: #f1f5f9 !important;
 }
 
+#office-workstation #word-ribbon-save-actions .button {
+    min-height: 36px;
+    padding: 0.375rem 0.75rem;
+    white-space: nowrap;
+}
+
+@media (max-width: 639px) {
+    #office-workstation #word-ribbon-save-actions {
+        margin-left: 0;
+        padding-left: 0.25rem;
+    }
+    #office-workstation #word-ribbon-save-actions .button {
+        min-height: 44px;
+    }
+}
+
 @media print {
     #office-workstation .office-paper-sheet.paper-a4 {
         height: auto;

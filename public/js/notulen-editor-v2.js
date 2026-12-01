@@ -55,6 +55,7 @@
             let savedRange = null;
             let selectedImageEl = null;
             let isSubmittingForm = false;
+            let isHandlingPaste = false;
             let localBackupTimer = null;
             let splitGroupSeq = 1;
             window.__officeDirtyState = false;
@@ -143,6 +144,7 @@
                 const tempRoot = document.createElement('div');
                 boxes.forEach((box) => {
                     const clone = box.cloneNode(true);
+                    clone.querySelectorAll('[data-v2-caret-marker]').forEach((m) => m.remove());
                     clone.querySelectorAll('img.is-selected-image').forEach((img) => {
                         img.classList.remove('is-selected-image');
                         if (!img.getAttribute('class')) img.removeAttribute('class');
@@ -167,7 +169,11 @@
                                         return;
                                     }
                                     if (tag === 'p' || tag === 'div') {
-                                        prevMatch.appendChild(document.createTextNode(' '));
+                                        const prevText = prevMatch.textContent || '';
+                                        const nextText = node.textContent || '';
+                                        if (nextText.trim() !== '' && prevText.length > 0 && !/\s$/.test(prevText) && !/^\s/.test(nextText)) {
+                                            prevMatch.appendChild(document.createTextNode(' '));
+                                        }
                                         while (node.firstChild) prevMatch.appendChild(node.firstChild);
                                         return;
                                     }
@@ -415,132 +421,100 @@
                 deskCanvas.addEventListener('scroll', handleScroll, { passive: true, signal: pageAc.signal });
             }
 
-            // 2.2 Caret Preservation Across Continuation Reflow
-            const saveCaretInfo = () => {
-                const sel = window.getSelection();
-                if (!sel || sel.rangeCount === 0 || !activeBox || !workstation.contains(activeBox)) return null;
-                const range = sel.getRangeAt(0);
-                if (!activeBox.contains(range.endContainer)) return null;
-
-                const editorType = activeBox.dataset.editor;
-                let boxOffset = 0;
-                let inEmptyTrailingBlock = false;
-
-                try {
-                    const preCaretRange = range.cloneRange();
-                    preCaretRange.selectNodeContents(activeBox);
-                    preCaretRange.setEnd(range.endContainer, range.endOffset);
-                    boxOffset = preCaretRange.toString().length;
-
-                    const blockEl = (range.endContainer.nodeType === Node.TEXT_NODE
-                        ? range.endContainer.parentElement
-                        : range.endContainer)?.closest('p, div, h2, h3, h4, li, blockquote');
-                    if (blockEl && activeBox.contains(blockEl) && blockEl !== activeBox) {
-                        inEmptyTrailingBlock = blockEl.textContent.trim() === '' && !blockEl.querySelector('img, table');
+            // 2.2 DOM Bookmark Caret Preservation Across Continuation Reflow
+            const cleanupCaretBookmarks = () => {
+                workstation.querySelectorAll('[data-v2-caret-marker="1"]').forEach((marker) => {
+                    const parent = marker.parentNode;
+                    const prev = marker.previousSibling;
+                    const next = marker.nextSibling;
+                    marker.remove();
+                    if (parent && prev && next && prev.nodeType === Node.TEXT_NODE && next.nodeType === Node.TEXT_NODE) {
+                        prev.nodeValue += next.nodeValue;
+                        next.remove();
                     }
-                } catch (e) {
-                    boxOffset = activeBox.textContent.length;
-                }
-
-                let globalOffset = 0;
-                const boxes = Array.from(workstation.querySelectorAll(`[data-editor="${editorType}"]`));
-                for (const b of boxes) {
-                    if (b === activeBox) {
-                        globalOffset += boxOffset;
-                        break;
-                    }
-                    globalOffset += b.textContent.length;
-                }
-
-                return { editorType, globalOffset, inEmptyTrailingBlock };
+                });
             };
 
-            const restoreCaretInfo = (caretInfo) => {
-                if (!caretInfo || !caretInfo.editorType) return;
-                const boxes = Array.from(workstation.querySelectorAll(`[data-editor="${caretInfo.editorType}"]`));
-                if (boxes.length === 0) return;
-
-                let remainingOffset = caretInfo.globalOffset;
-                let targetBox = boxes[0];
-
-                for (let idx = 0; idx < boxes.length; idx++) {
-                    const b = boxes[idx];
-                    const textLen = b.textContent.length;
-                    if (remainingOffset < textLen || idx === boxes.length - 1) {
-                        targetBox = b;
-                        break;
-                    }
-                    if (remainingOffset === textLen) {
-                        const nextBox = boxes[idx + 1];
-                        const nextFirstEmpty = nextBox?.firstElementChild
-                            && nextBox.firstElementChild.textContent.trim() === ''
-                            && !nextBox.firstElementChild.querySelector('img, table');
-                        if (caretInfo.inEmptyTrailingBlock && nextBox && (nextBox.textContent.trim() === '' || nextFirstEmpty)) {
-                            targetBox = nextBox;
-                            remainingOffset = 0;
-                            break;
-                        }
-                        targetBox = b;
-                        break;
-                    }
-                    remainingOffset -= textLen;
-                    targetBox = b;
+            const insertCaretBookmark = () => {
+                cleanupCaretBookmarks();
+                const sel = window.getSelection();
+                if (!sel || sel.rangeCount === 0) return false;
+                const focusedBox = document.activeElement?.closest?.('.office-editable-box') || activeBox;
+                const range = sel.getRangeAt(0);
+                if (!focusedBox || !workstation.contains(focusedBox) || !focusedBox.contains(range.endContainer)) {
+                    return false;
                 }
 
                 try {
-                    targetBox.focus({ preventScroll: true });
+                    const marker = document.createElement('span');
+                    marker.dataset.v2CaretMarker = '1';
+                    marker.setAttribute('aria-hidden', 'true');
+                    marker.style.cssText = 'display:inline;width:0;height:0;overflow:hidden;pointer-events:none;';
+
+                    const cloned = range.cloneRange();
+                    cloned.collapse(false);
+                    if (cloned.startContainer.nodeType === Node.ELEMENT_NODE && cloned.startContainer.tagName === 'IMG') {
+                        const imgRange = document.createRange();
+                        imgRange.setStartAfter(cloned.startContainer);
+                        imgRange.collapse(true);
+                        imgRange.insertNode(marker);
+                    } else {
+                        cloned.insertNode(marker);
+                    }
+                    return true;
                 } catch (e) {
-                    targetBox.focus();
+                    return false;
                 }
-                setActiveEditor(targetBox, targetBox.dataset.editor === 'kesimpulan' ? kesimpulanHidden : notulensiHidden);
+            };
+
+            const restoreCaretBookmark = () => {
+                const marker = workstation.querySelector('[data-v2-caret-marker="1"]');
+                if (!marker) return;
+
+                const targetBox = marker.closest('.office-editable-box');
+                if (targetBox) {
+                    try {
+                        targetBox.focus({ preventScroll: true });
+                    } catch (e) {
+                        targetBox.focus();
+                    }
+                    setActiveEditor(targetBox, targetBox.dataset.editor === 'kesimpulan' ? kesimpulanHidden : notulensiHidden);
+                }
 
                 try {
                     const sel = window.getSelection();
                     const range = document.createRange();
-                    let currentOffset = 0;
-                    let found = false;
+                    range.setStartBefore(marker);
+                    range.collapse(true);
 
-                    function traverse(node) {
-                        if (found) return;
-                        if (node.nodeType === Node.TEXT_NODE) {
-                            const len = node.textContent.length;
-                            if (currentOffset + len >= remainingOffset) {
-                                range.setStart(node, Math.min(Math.max(0, remainingOffset - currentOffset), len));
-                                range.collapse(true);
-                                found = true;
-                                return;
-                            }
-                            currentOffset += len;
-                        } else {
-                            for (let i = 0; i < node.childNodes.length; i++) {
-                                traverse(node.childNodes[i]);
-                                if (found) return;
-                            }
-                        }
+                    const prev = marker.previousSibling;
+                    const next = marker.nextSibling;
+                    marker.remove();
+
+                    if (prev && next && prev.nodeType === Node.TEXT_NODE && next.nodeType === Node.TEXT_NODE) {
+                        const joinOffset = (prev.nodeValue || '').length;
+                        prev.nodeValue = (prev.nodeValue || '') + (next.nodeValue || '');
+                        next.remove();
+                        range.setStart(prev, joinOffset);
+                        range.collapse(true);
                     }
 
-                    if (caretInfo.inEmptyTrailingBlock && remainingOffset === 0) {
-                        const emptyBlock = Array.from(targetBox.querySelectorAll('p, div')).find(el => el.textContent.trim() === '' && !el.querySelector('img'));
-                        if (emptyBlock) {
-                            range.selectNodeContents(emptyBlock);
-                            range.collapse(true);
-                            found = true;
-                        }
-                    }
-
-                    if (!found) {
-                        traverse(targetBox);
-                    }
-                    if (!found) {
-                        range.selectNodeContents(targetBox);
-                        range.collapse(false);
-                    }
                     sel.removeAllRanges();
                     sel.addRange(range);
-                } catch (e) {}
+                } catch (e) {
+                    marker.remove();
+                }
             };
 
             // 2.3 Zoom-Independent Geometry Measurement Helpers
+            const getTopInSheet = (sheet, element) => {
+                if (!sheet || !element) return 0;
+                const sheetRect = sheet.getBoundingClientRect();
+                const elRect = element.getBoundingClientRect();
+                const scale = sheet.offsetWidth > 0 ? (sheetRect.width / sheet.offsetWidth) : 1;
+                return (elRect.top - sheetRect.top) / (scale || 1);
+            };
+
             const getBottomInSheet = (sheet, element) => {
                 if (!sheet || !element) return 0;
                 const sheetRect = sheet.getBoundingClientRect();
@@ -570,7 +544,7 @@
                 const flushRun = (beforeNode) => {
                     const meaningful = inlineRun.some(n =>
                         (n.nodeType === Node.TEXT_NODE && n.textContent.trim() !== '') ||
-                        (n.nodeType === Node.ELEMENT_NODE && n.tagName !== 'BR')
+                        (n.nodeType === Node.ELEMENT_NODE && (n.tagName !== 'BR' || n.dataset?.v2CaretMarker === '1'))
                     );
                     if (!meaningful) {
                         inlineRun.forEach(n => n.remove());
@@ -596,6 +570,23 @@
                     }
                 });
                 flushRun(null);
+            };
+
+            // Remove surplus trailing empty <p>/<div> blocks (without caret) left after bulk deletion
+            const trimExcessTrailingEmptyBlocks = (box) => {
+                if (!box) return;
+                while (box.lastElementChild) {
+                    const last = box.lastElementChild;
+                    const tag = last.tagName?.toLowerCase();
+                    if (tag !== 'p' && tag !== 'div') break;
+                    if (last.textContent.trim() !== '') break;
+                    if (last.querySelector('img, table, hr, [data-v2-caret-marker="1"]')) break;
+                    if (box.children.length > 1 || box.dataset.editor === 'notulensi') {
+                        last.remove();
+                    } else {
+                        break;
+                    }
+                }
             };
 
             // Reclaim all continuation boxes back into their primary editable box and re-merge split blocks
@@ -624,7 +615,11 @@
                                     continue;
                                 }
                                 if (tag === 'p' || tag === 'div') {
-                                    existing.appendChild(document.createTextNode(' '));
+                                    const prevText = existing.textContent || '';
+                                    const nextText = child.textContent || '';
+                                    if (nextText.trim() !== '' && prevText.length > 0 && !/\s$/.test(prevText) && !/^\s/.test(nextText)) {
+                                        existing.appendChild(document.createTextNode(' '));
+                                    }
                                     while (child.firstChild) existing.appendChild(child.firstChild);
                                     child.remove();
                                     continue;
@@ -738,11 +733,6 @@
                 }, delay);
             };
 
-            if (s1KWrap) {
-                s1KWrap.addEventListener('pointerdown', () => clearTimeout(reflowTimer), { signal: pageAc.signal });
-                s1KWrap.addEventListener('focusin', () => clearTimeout(reflowTimer), { signal: pageAc.signal });
-            }
-
             const paginationEngine = {
                 isReflowing: false,
 
@@ -755,13 +745,7 @@
                         const sheet1 = workstation.querySelector('.office-paper-sheet[data-page="1"]');
                         if (!sheet1) return;
 
-                        const focusedEl = document.activeElement;
-                        const caretInsideEditor = Boolean(
-                            focusedEl &&
-                            workstation.contains(focusedEl) &&
-                            focusedEl.closest('.office-editable-box')
-                        );
-                        const savedCaret = caretInsideEditor ? saveCaretInfo() : null;
+                        const hadCaretBookmark = insertCaretBookmark();
                         const savedSelectedImgSrc = selectedImageEl ? selectedImageEl.getAttribute('src') : null;
 
                         // 1. Reclaim everything cleanly back to canonical Page 1 slots
@@ -769,8 +753,14 @@
                         reclaimEditorContinuations('kesimpulan', kesimpulanBox);
                         reclaimAttendanceContinuations();
 
-                        if (notulensiBox) normalizeBlockChildren(notulensiBox);
-                        if (kesimpulanBox) normalizeBlockChildren(kesimpulanBox);
+                        if (notulensiBox) {
+                            normalizeBlockChildren(notulensiBox);
+                            trimExcessTrailingEmptyBlocks(notulensiBox);
+                        }
+                        if (kesimpulanBox) {
+                            normalizeBlockChildren(kesimpulanBox);
+                            trimExcessTrailingEmptyBlocks(kesimpulanBox);
+                        }
 
                         if (s1KWrap && s1Container && s1KWrap.parentNode !== s1Container) {
                             s1Container.appendChild(s1KWrap);
@@ -988,10 +978,10 @@
                                     }
                                 }
 
-                                // 4. Move whole overflowing block + siblings when index > 0 (or if Sheet 1 still fits next page better)
+                                // 4. Move whole overflowing block + siblings (only stop if already sole block on a fresh continuation sheet)
                                 if (!movedFromSplit) {
-                                    if (overflowIdx === 0 && curSheet !== sheet1) {
-                                        // Already the sole block on a fresh continuation sheet: keep to guarantee termination
+                                    const isFreshContBox = curBox.dataset.continuation === 'true' && !sheetHasPriorContent(curSheet);
+                                    if (overflowIdx === 0 && isFreshContBox) {
                                         break;
                                     }
                                     for (let k = overflowIdx; k < children.length; k++) {
@@ -1019,20 +1009,22 @@
                             paginateEditableBox(notulensiBox, 'notulensi', sheet1);
                         }
 
-                        // 3. Flow & Paginate Seksi I.B (Kesimpulan & RTL) after last Notulensi sheet
+                        // 3. Flow & Paginate Seksi I.B (Kesimpulan & RTL) immediately after last Notulensi sheet
                         if (s1KWrap && showKesimpulan && continuationContainer) {
                             const activeSheetAfterNotulensi = getLastSheet();
-                            if (activeSheetAfterNotulensi !== sheet1) {
+                            if (activeSheetAfterNotulensi === sheet1) {
+                                if (s1Container && s1KWrap.parentNode !== s1Container) {
+                                    s1Container.appendChild(s1KWrap);
+                                }
+                            } else {
                                 appendToSheet(activeSheetAfterNotulensi, s1KWrap);
                             }
 
                             let kesimpulanStartSheet = activeSheetAfterNotulensi;
-                            const firstBlockCheckEl = kesimpulanBox?.children[0] || s1KWrap;
-                            if (
-                                (showNotulensi || kesimpulanStartSheet !== sheet1) &&
-                                (isExceedingMargin(kesimpulanStartSheet, s1KWrap) &&
-                                    (kesimpulanStartSheet !== sheet1 || isExceedingMargin(kesimpulanStartSheet, firstBlockCheckEl, 10)))
-                            ) {
+                            const availableSpacePx = getMaxContentBottom(kesimpulanStartSheet) - getTopInSheet(kesimpulanStartSheet, s1KWrap);
+                            const minStartSpacePx = 68;
+
+                            if ((showNotulensi || kesimpulanStartSheet !== sheet1) && availableSpacePx < minStartSpacePx) {
                                 if (s1KWrap.parentNode) s1KWrap.parentNode.removeChild(s1KWrap);
                                 const kSheet = addNewSheet();
                                 if (kSheet) {
@@ -1151,14 +1143,15 @@
                             if (reselected) selectImageElement(reselected);
                         }
 
-                        if (savedCaret) {
-                            restoreCaretInfo(savedCaret);
+                        if (hadCaretBookmark) {
+                            restoreCaretBookmark();
                         }
 
                         syncContent(false);
                         updateZoomCompensation();
                         if (statusPageEl) handleScroll();
                     } finally {
+                        cleanupCaretBookmarks();
                         this.isReflowing = false;
                     }
                 }
@@ -1359,6 +1352,7 @@
                 });
 
                 box.addEventListener('input', () => {
+                    if (isHandlingPaste) return;
                     syncContent(true);
                     debouncedReflow(240);
                 });
@@ -1404,90 +1398,103 @@
                     }
 
                     e.preventDefault();
+                    clearTimeout(reflowTimer);
                     const htmlData = clipboardData ? clipboardData.getData('text/html') : '';
                     const textData = clipboardData ? clipboardData.getData('text/plain') : '';
 
-                    if (htmlData) {
-                        try {
-                            const parser = new DOMParser();
-                            const doc = parser.parseFromString(htmlData, 'text/html');
-                            doc.querySelectorAll('script, style, meta, link, object, embed, iframe').forEach(el => el.remove());
+                    isHandlingPaste = true;
+                    try {
+                        if (htmlData) {
+                            try {
+                                const parser = new DOMParser();
+                                const doc = parser.parseFromString(htmlData, 'text/html');
+                                doc.querySelectorAll('script, style, meta, link, object, embed, iframe').forEach(el => el.remove());
 
-                            const allowedTags = [
-                                'p', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'strike',
-                                'h2', 'h3', 'h4', 'ul', 'ol', 'li', 'blockquote', 'hr',
-                                'a', 'img', 'font', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'sup', 'sub'
-                            ];
+                                // Strip inter-block newline formatting whitespace that skews text/caret offsets
+                                Array.from(doc.body.querySelectorAll('body, div, ul, ol, table, thead, tbody, tr')).concat([doc.body]).forEach(container => {
+                                    Array.from(container.childNodes).forEach(cn => {
+                                        if (cn.nodeType === Node.TEXT_NODE && /^\s+$/.test(cn.nodeValue || '') && (cn.nodeValue || '').includes('\n')) {
+                                            cn.remove();
+                                        }
+                                    });
+                                });
 
-                            Array.from(doc.body.querySelectorAll('*')).forEach(el => {
-                                const tag = el.tagName.toLowerCase();
-                                if (!allowedTags.includes(tag)) {
-                                    el.replaceWith(...el.childNodes);
-                                    return;
-                                }
-                                if (tag === 'img') {
-                                    const src = el.getAttribute('src') || '';
-                                    if (!/^\/storage\/agendas\/\d+\/notulen_images\/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(src)) {
-                                        el.remove();
+                                const allowedTags = [
+                                    'p', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'strike',
+                                    'h2', 'h3', 'h4', 'ul', 'ol', 'li', 'blockquote', 'hr',
+                                    'a', 'img', 'font', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'sup', 'sub'
+                                ];
+
+                                Array.from(doc.body.querySelectorAll('*')).forEach(el => {
+                                    const tag = el.tagName.toLowerCase();
+                                    if (!allowedTags.includes(tag)) {
+                                        el.replaceWith(...el.childNodes);
                                         return;
                                     }
-                                }
-                                Array.from(el.attributes).forEach(attr => {
-                                    const attrName = attr.name.toLowerCase();
-                                    if (tag === 'img' && ['src', 'alt', 'width', 'height', 'style'].includes(attrName)) return;
-                                    if ((tag === 'td' || tag === 'th') && ['colspan', 'rowspan'].includes(attrName)) return;
-                                    if (tag === 'a' && attrName === 'href') {
-                                        const hrefVal = attr.value.trim();
-                                        if (/^https?:\/\//i.test(hrefVal)) {
-                                            el.setAttribute('href', hrefVal);
-                                            el.setAttribute('rel', 'noopener noreferrer');
+                                    if (tag === 'img') {
+                                        const src = el.getAttribute('src') || '';
+                                        if (!/^\/storage\/agendas\/\d+\/notulen_images\/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(src)) {
+                                            el.remove();
                                             return;
                                         }
                                     }
-                                    if (tag === 'font') {
-                                        if (attrName === 'color' && (/^#[0-9a-f]{3,6}$/i.test(attr.value.trim()) || /^[a-z]+$/i.test(attr.value.trim()))) return;
-                                        if (attrName === 'size' && /^[1-7]$/.test(attr.value.trim())) return;
-                                    }
-                                    if (attrName === 'style') {
-                                        const alignMatch = attr.value.match(/text-align\s*:\s*(left|center|right|justify)/i);
-                                        if (alignMatch) {
-                                            el.setAttribute('style', `text-align: ${alignMatch[1].toLowerCase()};`);
-                                            return;
+                                    Array.from(el.attributes).forEach(attr => {
+                                        const attrName = attr.name.toLowerCase();
+                                        if (tag === 'img' && ['src', 'alt', 'width', 'height', 'style'].includes(attrName)) return;
+                                        if ((tag === 'td' || tag === 'th') && ['colspan', 'rowspan'].includes(attrName)) return;
+                                        if (tag === 'a' && attrName === 'href') {
+                                            const hrefVal = attr.value.trim();
+                                            if (/^https?:\/\//i.test(hrefVal)) {
+                                                el.setAttribute('href', hrefVal);
+                                                el.setAttribute('rel', 'noopener noreferrer');
+                                                return;
+                                            }
                                         }
-                                    }
-                                    el.removeAttribute(attr.name);
+                                        if (tag === 'font') {
+                                            if (attrName === 'color' && (/^#[0-9a-f]{3,6}$/i.test(attr.value.trim()) || /^[a-z]+$/i.test(attr.value.trim()))) return;
+                                            if (attrName === 'size' && /^[1-7]$/.test(attr.value.trim())) return;
+                                        }
+                                        if (attrName === 'style') {
+                                            const alignMatch = attr.value.match(/text-align\s*:\s*(left|center|right|justify)/i);
+                                            if (alignMatch) {
+                                                el.setAttribute('style', `text-align: ${alignMatch[1].toLowerCase()};`);
+                                                return;
+                                            }
+                                        }
+                                        el.removeAttribute(attr.name);
+                                    });
                                 });
-                            });
 
-                            const cleanHtml = doc.body.innerHTML.trim();
-                            if (cleanHtml) {
-                                document.execCommand('insertHTML', false, cleanHtml);
+                                const cleanHtml = doc.body.innerHTML.trim();
+                                if (cleanHtml) {
+                                    document.execCommand('insertHTML', false, cleanHtml);
+                                } else {
+                                    document.execCommand('insertText', false, textData);
+                                }
+                            } catch (err) {
+                                document.execCommand('insertText', false, textData);
+                            }
+                        } else if (textData) {
+                            const paragraphs = textData
+                                .split(/\r?\n\r?\n/)
+                                .map(p => p.trim())
+                                .filter(Boolean)
+                                .map(p => `<p>${escapeOfficeHtml(p).replace(/\r?\n/g, '<br>')}</p>`)
+                                .join('');
+
+                            if (paragraphs) {
+                                document.execCommand('insertHTML', false, paragraphs);
                             } else {
                                 document.execCommand('insertText', false, textData);
                             }
-                        } catch (err) {
-                            document.execCommand('insertText', false, textData);
                         }
-                    } else if (textData) {
-                        const paragraphs = textData
-                            .split(/\r?\n\r?\n/)
-                            .map(p => p.trim())
-                            .filter(Boolean)
-                            .map(p => `<p>${escapeOfficeHtml(p).replace(/\r?\n/g, '<br>')}</p>`)
-                            .join('');
 
-                        if (paragraphs) {
-                            document.execCommand('insertHTML', false, paragraphs);
-                        } else {
-                            document.execCommand('insertText', false, textData);
-                        }
-                    }
-
-                    setTimeout(() => {
                         syncContent(true);
                         updateActiveStates();
                         paginationEngine.reflow();
-                    }, 30);
+                    } finally {
+                        isHandlingPaste = false;
+                    }
                 });
             };
 

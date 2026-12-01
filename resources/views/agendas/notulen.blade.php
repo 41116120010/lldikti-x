@@ -161,29 +161,6 @@
                     </a>
                 </div>
             </div>
-
-            <!-- Inline AJAX Save Status & Draft Action -->
-            <span id="office-top-save-status" class="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 px-2"></span>
-            <button
-                type="button"
-                id="btn-save-draft-ajax"
-                class="button secondary flex items-center gap-1.5 text-xs font-bold shadow-2xs cursor-pointer border-slate-300 hover:bg-slate-100 text-slate-800 min-h-[40px]"
-                title="Simpan perubahan sementara ke server tanpa keluar dari editor"
-            >
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-                <span>Simpan Draf</span>
-            </button>
-
-            <!-- Primary Save Action -->
-            <button
-                type="submit"
-                form="notulen-form"
-                class="button flex items-center gap-2 text-xs font-bold shadow-xs cursor-pointer bg-slate-900 hover:bg-slate-800 text-white min-h-[40px]"
-                title="Simpan seluruh notulensi, kesimpulan, berkas foto dokumentasi, dan penyesuaian dokumen (Shortcut: Ctrl+S)"
-            >
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-                <span>Simpan &amp; Selesai</span>
-            </button>
         </div>
     </div>
 
@@ -400,6 +377,29 @@
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
             </button>
         </div>
+
+        <!-- Sticky Ribbon Save Actions (always reachable without scrolling back up) -->
+        <div id="word-ribbon-save-actions" class="ml-auto flex items-center gap-1.5 pl-2 sm:border-l sm:border-slate-200 flex-shrink-0">
+            <span id="office-top-save-status" class="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 px-1.5"></span>
+            <button
+                type="button"
+                id="btn-save-draft-ajax"
+                class="button secondary flex items-center gap-1.5 text-xs font-bold shadow-2xs cursor-pointer border-slate-300 hover:bg-slate-100 text-slate-800"
+                title="Simpan perubahan sementara ke server tanpa keluar dari editor"
+            >
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                <span>Simpan Draf</span>
+            </button>
+            <button
+                type="submit"
+                form="notulen-form"
+                class="button flex items-center gap-1.5 text-xs font-bold shadow-xs cursor-pointer bg-slate-900 hover:bg-slate-800 text-white"
+                title="Simpan seluruh notulensi, kesimpulan, berkas foto dokumentasi, dan penyesuaian dokumen (Shortcut: Ctrl+S)"
+            >
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                <span>Simpan &amp; Selesai</span>
+            </button>
+        </div>
     </div>
 
     <!-- 3. Form Binding: Hidden Inputs for Notulensi & Kesimpulan -->
@@ -557,7 +557,7 @@
                                 data-editor="kesimpulan"
                                 data-page="1"
                                 data-placeholder="Ketik poin-poin kesimpulan akhir, keputusan yang disepakati, PIC penanggung jawab, dan tenggat waktu penyelesaian..."
-                                style="min-height: 70px; font-family: Arial, Helvetica, sans-serif; font-size: {{ \App\Support\DocumentLayout::BODY_SIZE_PT }}pt; line-height: {{ \App\Support\DocumentLayout::BODY_LINE_PT }}pt; text-align: justify; background: #{{ \App\Support\DocumentLayout::PROSE_BOX_FILL }}; border: {{ \App\Support\DocumentLayout::BORDER_PT }}pt solid #{{ \App\Support\DocumentLayout::BORDER_COLOR }}; border-radius: 0; padding: {{ \App\Support\DocumentLayout::PROSE_PAD_TOP_PT }}pt {{ \App\Support\DocumentLayout::PROSE_PAD_SIDE_PT }}pt;"
+                                style="min-height: 44px; font-family: Arial, Helvetica, sans-serif; font-size: {{ \App\Support\DocumentLayout::BODY_SIZE_PT }}pt; line-height: {{ \App\Support\DocumentLayout::BODY_LINE_PT }}pt; text-align: justify; background: #{{ \App\Support\DocumentLayout::PROSE_BOX_FILL }}; border: {{ \App\Support\DocumentLayout::BORDER_PT }}pt solid #{{ \App\Support\DocumentLayout::BORDER_COLOR }}; border-radius: 0; padding: {{ \App\Support\DocumentLayout::PROSE_PAD_TOP_PT }}pt {{ \App\Support\DocumentLayout::PROSE_PAD_SIDE_PT }}pt;"
                             >{!! \App\Support\Html::sanitize(old('kesimpulan', $agenda->kesimpulan)) !!}</div>
                             @error('kesimpulan')
                                 <p class="text-xs text-rose-700 font-bold mt-1">{{ $message }}</p>
