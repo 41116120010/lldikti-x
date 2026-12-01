@@ -13,6 +13,18 @@
             <input type="hidden" name="selfie_data" id="selfie_data">
             <input type="hidden" name="signature_data" id="signature_data">
 
+            <!-- Inline Client Validation Alert (replaces redundant popup modal) -->
+            <div id="attendance-client-alert" class="hidden bg-amber-50 border border-amber-300 text-amber-950 px-4 py-3 rounded-xl flex items-start gap-3 text-xs shadow-xs" role="alert" aria-live="assertive">
+                <svg class="mt-0.5 shrink-0 text-amber-700" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="flex-1 space-y-1">
+                    <div id="attendance-client-alert-title" class="font-bold text-amber-950"></div>
+                    <div id="attendance-client-alert-message" class="font-medium text-amber-900"></div>
+                </div>
+                <button type="button" id="btn-dismiss-attendance-alert" class="shrink-0 text-amber-800 hover:text-slate-900 p-1 rounded-lg cursor-pointer" aria-label="Tutup peringatan">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <!-- Step 1: Face Selfie Capture (WebRTC + Auto Compression) -->
                 <div class="panel p-6 flex flex-col justify-between space-y-4">
@@ -210,6 +222,27 @@ function initAttendanceCheckIn() {
     const selfieBadge = document.getElementById('selfie-status-badge');
     const fallbackFileInput = document.getElementById('fallback-selfie-file');
     const form = document.getElementById('attendance-form');
+    const clientAlert = document.getElementById('attendance-client-alert');
+    const clientAlertTitle = document.getElementById('attendance-client-alert-title');
+    const clientAlertMessage = document.getElementById('attendance-client-alert-message');
+    const btnDismissClientAlert = document.getElementById('btn-dismiss-attendance-alert');
+
+    function showAttendanceAlert(title, message) {
+        if (!clientAlert || !clientAlertTitle || !clientAlertMessage) return;
+        clientAlertTitle.textContent = title;
+        clientAlertMessage.textContent = message;
+        clientAlert.classList.remove('hidden');
+        clientAlert.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function hideAttendanceAlert() {
+        if (!clientAlert) return;
+        clientAlert.classList.add('hidden');
+    }
+
+    if (btnDismissClientAlert) {
+        btnDismissClientAlert.addEventListener('click', hideAttendanceAlert);
+    }
 
     if (!video || !canvas || !btnCapture || (form && form.dataset.siperapatInit === '1')) return;
     if (form) form.dataset.siperapatInit = '1';
@@ -289,16 +322,15 @@ function initAttendanceCheckIn() {
 
         selfieBadge.textContent = badgeLabel;
         selfieBadge.className = 'text-[11px] font-bold text-emerald-600';
+        hideAttendanceAlert();
     }
 
     btnCapture.addEventListener('click', () => {
         if (!video.videoWidth) {
-            window.showModal({
-                title: 'Kamera Belum Siap',
-                message: 'Aliran kamera belum siap atau izin peramban dibatasi. Silakan gunakan opsi unggah berkas foto selfie di bawah.',
-                type: 'warning',
-                confirmText: 'Mengerti'
-            });
+            showAttendanceAlert(
+                'Kamera Belum Siap',
+                'Aliran kamera belum siap atau izin peramban dibatasi. Silakan gunakan opsi unggah berkas foto selfie di bawah.'
+            );
             return;
         }
 
@@ -438,6 +470,7 @@ function initAttendanceCheckIn() {
     function startDrawing(e) {
         isDrawing = true;
         hasDrawn = true;
+        hideAttendanceAlert();
         if (sigPlaceholder) sigPlaceholder.classList.add('hidden');
         if (sigBadge) {
             sigBadge.textContent = 'Tanda Tangan Terisi';
@@ -494,27 +527,23 @@ function initAttendanceCheckIn() {
         form.addEventListener('submit', (e) => {
             if (!selfieDataInput.value && (!fallbackFileInput || !fallbackFileInput.files.length)) {
                 e.preventDefault();
-                window.showModal({
-                    title: 'Kondisi Belum Terpenuhi',
-                    message: 'Mohon ambil <strong>foto selfie wajah</strong> Anda terlebih dahulu menggunakan kamera atau unggah berkas foto.',
-                    isHtml: true,
-                    type: 'warning',
-                    confirmText: 'Lengkapi Foto'
-                });
+                showAttendanceAlert(
+                    'Kondisi Belum Terpenuhi',
+                    'Mohon ambil foto selfie wajah Anda terlebih dahulu menggunakan kamera atau unggah berkas foto.'
+                );
                 return false;
             }
 
             if (!hasDrawn || !sigDataInput.value) {
                 e.preventDefault();
-                window.showModal({
-                    title: 'Kondisi Belum Terpenuhi',
-                    message: 'Mohon bubuhkan <strong>tanda tangan digital</strong> Anda pada area kanvas yang tersedia.',
-                    isHtml: true,
-                    type: 'warning',
-                    confirmText: 'Lengkapi Tanda Tangan'
-                });
+                showAttendanceAlert(
+                    'Kondisi Belum Terpenuhi',
+                    'Mohon bubuhkan tanda tangan digital Anda pada area kanvas yang tersedia.'
+                );
                 return false;
             }
+
+            hideAttendanceAlert();
 
             const btnSubmit = document.getElementById('btn-submit-attendance');
             if (btnSubmit) {

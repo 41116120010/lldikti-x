@@ -326,18 +326,55 @@
 
             <!-- Page Body -->
             <main class="page" id="main-content" role="main" tabindex="-1">
-                {{-- Flash Notifications --}}
-                @if (session('success'))
-                    <div class="mb-5 bg-emerald-50 border border-emerald-300 text-emerald-950 px-4 py-3 rounded-xl flex items-center gap-3 text-sm font-semibold shadow-xs" role="alert">
-                        <svg class="shrink-0 text-emerald-700" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                        <div>{{ session('success') }}</div>
+                {{-- Flash Notifications & Global Validation Alerts --}}
+                @php
+                    $successMessage = session('success') ?? session('status');
+                    $sessionError = session('error');
+                    $uniqueErrors = array_values(array_unique($errors->all()));
+                @endphp
+
+                @if ($successMessage)
+                    <div class="mb-5 bg-emerald-50 border border-emerald-300 text-emerald-950 px-4 py-3 rounded-xl flex items-start gap-3 text-sm font-semibold shadow-xs" role="status">
+                        <svg class="mt-0.5 shrink-0 text-emerald-700" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                        <div class="flex-1">{{ $successMessage }}</div>
                     </div>
                 @endif
 
-                @if (session('error'))
-                    <div class="mb-5 bg-rose-50 border border-rose-300 text-rose-950 px-4 py-3 rounded-xl flex items-center gap-3 text-sm font-semibold shadow-xs" role="alert">
-                        <svg class="shrink-0 text-rose-700" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
-                        <div>{{ session('error') }}</div>
+                @if (session('info'))
+                    <div class="mb-5 bg-blue-50 border border-blue-300 text-blue-950 px-4 py-3 rounded-xl flex items-start gap-3 text-sm font-semibold shadow-xs" role="status">
+                        <svg class="mt-0.5 shrink-0 text-blue-700" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                        <div class="flex-1">{{ session('info') }}</div>
+                    </div>
+                @endif
+
+                @if (session('warning'))
+                    <div class="mb-5 bg-amber-50 border border-amber-300 text-amber-950 px-4 py-3 rounded-xl flex items-start gap-3 text-sm font-semibold shadow-xs" role="alert">
+                        <svg class="mt-0.5 shrink-0 text-amber-700" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                        <div class="flex-1">{{ session('warning') }}</div>
+                    </div>
+                @endif
+
+                @if ($sessionError && ! in_array($sessionError, $uniqueErrors, true))
+                    <div class="mb-5 bg-rose-50 border border-rose-300 text-rose-950 px-4 py-3 rounded-xl flex items-start gap-3 text-sm font-semibold shadow-xs" role="alert">
+                        <svg class="mt-0.5 shrink-0 text-rose-700" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+                        <div class="flex-1">{{ $sessionError }}</div>
+                    </div>
+                @endif
+
+                @if ($errors->any() && ! \Illuminate\Support\Facades\View::hasSection('hide_global_errors'))
+                    <div class="mb-5 bg-rose-50 border border-rose-300 text-rose-950 px-4 py-3 rounded-xl flex items-start gap-3 text-sm font-semibold shadow-xs" role="alert">
+                        <svg class="mt-0.5 shrink-0 text-rose-700" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                        <div class="flex-1">
+                            @if (count($uniqueErrors) === 1)
+                                <div>{{ $uniqueErrors[0] }}</div>
+                            @else
+                                <ul class="list-disc list-inside space-y-1">
+                                    @foreach ($uniqueErrors as $error)
+                                        <li>{{ $error }}</li>
+                                    @endforeach
+                                </ul>
+                            @endif
+                        </div>
                     </div>
                 @endif
 
@@ -356,21 +393,7 @@
         </section>
     </div>
 
-    <!-- Flash Session Data for Modal System -->
-    @if (session('success'))
-        <div id="flash-modal-data" data-type="success" data-title="Aksi Berhasil" data-message="{{ session('success') }}" data-auto-close="true" class="hidden"></div>
-    @elseif (session('error'))
-        <div id="flash-modal-data" data-type="error" data-title="Kendala Sistem" data-message="{{ session('error') }}" data-auto-close="true" class="hidden"></div>
-    @elseif (session('warning'))
-        <div id="flash-modal-data" data-type="warning" data-title="Pemberitahuan" data-message="{{ session('warning') }}" data-auto-close="true" class="hidden"></div>
-    @elseif ($errors->any())
-        {{-- Errors are passed as a JSON array and rendered as text nodes by app.js.
-             Building them into an HTML string here would re-open the stored-XSS
-             path whenever a rejected value is echoed back in the message. --}}
-        <div id="flash-modal-data" data-type="warning" data-title="Kondisi Belum Terpenuhi" data-errors="{{ json_encode(array_values($errors->all()), JSON_UNESCAPED_UNICODE) }}" data-auto-close="true" class="hidden"></div>
-    @endif
-
-    <!-- Global Modal Structure -->
+    <!-- Global Modal Structure (digunakan untuk dialog konfirmasi destruktif & preview media/log) -->
     <div class="modal-backdrop" id="app-modal" aria-hidden="true">
         <section class="modal" role="dialog" aria-modal="true">
             <button class="modal-close" aria-label="Tutup" data-close-modal>

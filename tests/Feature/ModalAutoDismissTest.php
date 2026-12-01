@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Agenda;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\MessageBag;
@@ -27,6 +28,7 @@ class ModalAutoDismissTest extends TestCase
         $response->assertSee('id="modal-timer-track"', false);
         $response->assertSee('id="modal-timer-bar"', false);
         $response->assertSee('modal-timer-track hidden', false);
+        $response->assertDontSee('id="flash-modal-data"', false);
     }
 
     public function test_guest_pages_and_layout_do_not_render_popup_modal(): void
@@ -50,46 +52,68 @@ class ModalAutoDismissTest extends TestCase
         $guestView->assertDontSee('id="flash-modal-data"', false);
     }
 
-    public function test_success_flash_message_includes_auto_close_attribute(): void
+    public function test_success_and_status_flash_messages_render_inline_without_modal(): void
     {
-        $response = $this->actingAs($this->superadmin)
+        $successResponse = $this->actingAs($this->superadmin)
             ->withSession(['success' => 'Agenda rapat berhasil dijadwalkan secara resmi.'])
             ->get('/dashboard');
 
-        $response->assertOk();
-        $response->assertSee('id="flash-modal-data"', false);
-        $response->assertSee('data-type="success"', false);
-        $response->assertSee('data-auto-close="true"', false);
-        $response->assertSee('Agenda rapat berhasil dijadwalkan secara resmi.', false);
+        $successResponse->assertOk();
+        $successResponse->assertDontSee('id="flash-modal-data"', false);
+        $successResponse->assertSee('bg-emerald-50 border border-emerald-300 text-emerald-950', false);
+        $successResponse->assertSee('role="status"', false);
+        $successResponse->assertSee('Agenda rapat berhasil dijadwalkan secara resmi.');
+
+        $this->flushSession();
+        $statusResponse = $this->actingAs($this->superadmin)
+            ->withSession(['status' => 'Konfigurasi rapat berhasil disimpan.'])
+            ->get('/dashboard');
+
+        $statusResponse->assertOk();
+        $statusResponse->assertDontSee('id="flash-modal-data"', false);
+        $statusResponse->assertSee('bg-emerald-50 border border-emerald-300 text-emerald-950', false);
+        $statusResponse->assertSee('role="status"', false);
+        $statusResponse->assertSee('Konfigurasi rapat berhasil disimpan.');
     }
 
-    public function test_error_flash_message_includes_auto_close_attribute(): void
+    public function test_info_and_warning_flash_messages_render_inline_without_modal(): void
+    {
+        $infoResponse = $this->actingAs($this->superadmin)
+            ->withSession(['info' => 'Anda sudah tercatat hadir pada agenda rapat ini.'])
+            ->get('/dashboard');
+
+        $infoResponse->assertOk();
+        $infoResponse->assertDontSee('id="flash-modal-data"', false);
+        $infoResponse->assertSee('bg-blue-50 border border-blue-300 text-blue-950', false);
+        $infoResponse->assertSee('role="status"', false);
+        $infoResponse->assertSee('Anda sudah tercatat hadir pada agenda rapat ini.');
+
+        $this->flushSession();
+        $warningResponse = $this->actingAs($this->superadmin)
+            ->withSession(['warning' => 'Waktu pelaksanaan rapat tersisa 15 menit lagi.'])
+            ->get('/dashboard');
+
+        $warningResponse->assertOk();
+        $warningResponse->assertDontSee('id="flash-modal-data"', false);
+        $warningResponse->assertSee('bg-amber-50 border border-amber-300 text-amber-950', false);
+        $warningResponse->assertSee('role="alert"', false);
+        $warningResponse->assertSee('Waktu pelaksanaan rapat tersisa 15 menit lagi.');
+    }
+
+    public function test_error_flash_message_renders_inline_without_modal(): void
     {
         $response = $this->actingAs($this->superadmin)
             ->withSession(['error' => 'Gagal memproses berkas dokumentasi karena gangguan koneksi.'])
             ->get('/dashboard');
 
         $response->assertOk();
-        $response->assertSee('id="flash-modal-data"', false);
-        $response->assertSee('data-type="error"', false);
-        $response->assertSee('data-auto-close="true"', false);
-        $response->assertSee('Gagal memproses berkas dokumentasi', false);
+        $response->assertDontSee('id="flash-modal-data"', false);
+        $response->assertSee('bg-rose-50 border border-rose-300 text-rose-950', false);
+        $response->assertSee('role="alert"', false);
+        $response->assertSee('Gagal memproses berkas dokumentasi');
     }
 
-    public function test_warning_flash_message_includes_auto_close_attribute(): void
-    {
-        $response = $this->actingAs($this->superadmin)
-            ->withSession(['warning' => 'Waktu pelaksanaan rapat tersisa 15 menit lagi.'])
-            ->get('/dashboard');
-
-        $response->assertOk();
-        $response->assertSee('id="flash-modal-data"', false);
-        $response->assertSee('data-type="warning"', false);
-        $response->assertSee('data-auto-close="true"', false);
-        $response->assertSee('Waktu pelaksanaan rapat tersisa 15 menit lagi.', false);
-    }
-
-    public function test_validation_errors_in_view_render_auto_close_flash_data(): void
+    public function test_validation_errors_in_layouts_app_render_inline_and_deduplicate_identical_session_error(): void
     {
         Auth::login($this->superadmin);
         $viewErrorBag = new ViewErrorBag();
@@ -99,10 +123,62 @@ class ModalAutoDismissTest extends TestCase
             'errors' => $viewErrorBag,
         ]);
 
-        $view->assertSee('id="flash-modal-data"', false);
-        $view->assertSee('data-type="warning"', false);
-        $view->assertSee('data-auto-close="true"', false);
-        $view->assertSee('Judul rapat wajib diisi.', false);
+        $view->assertDontSee('id="flash-modal-data"', false);
+        $view->assertSee('bg-rose-50 border border-rose-300 text-rose-950', false);
+        $view->assertSee('role="alert"', false);
+        $view->assertSee('Judul rapat wajib diisi.');
+
+        $dedupResponse = $this->actingAs($this->superadmin)
+            ->withSession([
+                'error' => 'Judul rapat wajib diisi.',
+                'errors' => $viewErrorBag,
+            ])
+            ->get('/dashboard');
+
+        $dedupResponse->assertOk();
+        $dedupResponse->assertDontSee('id="flash-modal-data"', false);
+        $dedupResponse->assertSee('Judul rapat wajib diisi.');
+        $this->assertSame(
+            1,
+            substr_count($dedupResponse->getContent(), 'Judul rapat wajib diisi.')
+        );
+        $this->assertSame(
+            1,
+            substr_count($dedupResponse->getContent(), 'bg-rose-50 border border-rose-300 text-rose-950')
+        );
+    }
+
+    public function test_agenda_create_and_edit_render_validation_errors_once_without_global_banner_or_modal(): void
+    {
+        $createResponse = $this->actingAs($this->superadmin)
+            ->followingRedirects()
+            ->from('/admin/agendas/create')
+            ->post('/admin/agendas', []);
+
+        $createResponse->assertOk();
+        $createResponse->assertDontSee('id="flash-modal-data"', false);
+        $createResponse->assertDontSee('bg-rose-50 border border-rose-300 text-rose-950', false);
+        $createResponse->assertSee('Pemberitahuan Validasi & Deteksi Konflik Jadwal', false);
+        $this->assertSame(
+            1,
+            substr_count($createResponse->getContent(), 'Pemberitahuan Validasi & Deteksi Konflik Jadwal')
+        );
+
+        $agenda = Agenda::firstOrFail();
+
+        $editResponse = $this->actingAs($this->superadmin)
+            ->followingRedirects()
+            ->from("/admin/agendas/{$agenda->id}/edit")
+            ->put("/admin/agendas/{$agenda->id}", []);
+
+        $editResponse->assertOk();
+        $editResponse->assertDontSee('id="flash-modal-data"', false);
+        $editResponse->assertDontSee('bg-rose-50 border border-rose-300 text-rose-950', false);
+        $editResponse->assertSee('Pemberitahuan Validasi & Deteksi Konflik Jadwal', false);
+        $this->assertSame(
+            1,
+            substr_count($editResponse->getContent(), 'Pemberitahuan Validasi & Deteksi Konflik Jadwal')
+        );
     }
 
     public function test_guest_layout_does_not_render_flash_modal_data_on_validation_errors(): void

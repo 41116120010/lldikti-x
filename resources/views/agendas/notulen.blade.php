@@ -2248,13 +2248,8 @@
                     } catch (err) {
                         btn.disabled = false;
                         btn.innerHTML = originalHtml;
-                        if (typeof window.showModal === 'function') {
-                            window.showModal({
-                                title: 'Gagal Menghapus Foto',
-                                message: 'Terjadi kendala saat menghapus foto dokumentasi. Silakan coba kembali.',
-                                type: 'danger',
-                                confirmText: 'Tutup',
-                            });
+                        if (typeof window.showToast === 'function') {
+                            window.showToast('Terjadi kendala saat menghapus foto dokumentasi. Silakan coba kembali.', 'error');
                         }
                     }
                 };

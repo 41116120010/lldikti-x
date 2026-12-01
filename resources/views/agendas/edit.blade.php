@@ -3,6 +3,7 @@
 @section('title', 'Edit Agenda Rapat')
 @section('heading', 'Edit Agenda Rapat')
 @section('subtitle', 'Perbarui informasi agenda: ' . $agenda->judul_rapat)
+@section('hide_global_errors', true)
 
 @section('content')
 @php

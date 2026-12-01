@@ -3,6 +3,7 @@
 @section('title', 'Buat Agenda Rapat')
 @section('heading', 'Buat Agenda Rapat Baru')
 @section('subtitle', 'Jadwalkan pertemuan kedinasan, tentukan sasaran unit kerja, dan lampirkan surat edaran')
+@section('hide_global_errors', true)
 
 @section('content')
 @php
