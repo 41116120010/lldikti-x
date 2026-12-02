@@ -350,6 +350,9 @@ class WordEditorMinutesTest extends TestCase
         $response->assertSee('BERITA ACARA');
         $response->assertSee('I. NOTULENSI &amp; KESIMPULAN RAPAT', false);
         $response->assertSee('II. DAFTAR KEHADIRAN PESERTA');
+        $response->assertSee('III. LAMPIRAN DOKUMENTASI');
+        $response->assertDontSee('III. LAMPIRAN FOTO DOKUMENTASI KEGIATAN');
+        $response->assertSee('id="sheet-documentation-annex" class="sheet-documentation-annex" style="page-break-before: always;', false);
         $response->assertDontSee('LEMBAR PENGESAHAN BERITA ACARA');
         $response->assertDontSee('attendance-annex-page-break');
         $response->assertDontSee('Halaman Lampiran Baru — Daftar Kehadiran Peserta');

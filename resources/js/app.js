@@ -2022,12 +2022,7 @@ const OfficeWorkstation = {
 
                     // 6. Flow Documentation Annex (#sheet-documentation-annex)
                     if (docAnnex) {
-                        const targetSheet = getLastSheet();
-                        appendToSheet(targetSheet, docAnnex);
-
-                        if (docAnnex.style.display !== 'none' && isExceedingMargin(targetSheet, docAnnex) && sheetHasPriorContent(targetSheet) && continuationContainer) {
-                            if (docAnnex.parentNode) docAnnex.parentNode.removeChild(docAnnex);
-
+                        if (docAnnex.style.display !== 'none' && continuationContainer) {
                             if (continuationContainer.querySelectorAll('.office-paper-sheet').length > 0) {
                                 continuationContainer.appendChild(createPageSeparator('Lampiran Dokumentasi'));
                             }
@@ -2036,6 +2031,8 @@ const OfficeWorkstation = {
                             continuationContainer.appendChild(annexSheet);
                             appendToSheet(annexSheet, docAnnex);
                             curPage++;
+                        } else {
+                            appendToSheet(getLastSheet(), docAnnex);
                         }
                     }
 

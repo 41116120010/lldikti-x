@@ -649,6 +649,19 @@
                 });
             };
 
+            const reclaimDocumentationContinuations = () => {
+                const masterBody = document.getElementById('sheet-documentation-tbody');
+                workstation.querySelectorAll('.office-doc-cont-table').forEach((contTable) => {
+                    const contBody = contTable.querySelector('tbody');
+                    if (masterBody && contBody) {
+                        while (contBody.firstChild) {
+                            masterBody.appendChild(contBody.firstChild);
+                        }
+                    }
+                    contTable.remove();
+                });
+            };
+
             // Split a single long <p>/<div> crossing bottom margin using DOM Range (preserves bold/italic/links)
             const splitLongParagraphAtMargin = (sheet, paraEl, boxBottomPadPx) => {
                 if (!paraEl || paraEl.querySelector('table, img, ul, ol')) return null;
@@ -752,6 +765,7 @@
                         reclaimEditorContinuations('notulensi', notulensiBox);
                         reclaimEditorContinuations('kesimpulan', kesimpulanBox);
                         reclaimAttendanceContinuations();
+                        reclaimDocumentationContinuations();
 
                         if (notulensiBox) {
                             normalizeBlockChildren(notulensiBox);
@@ -1100,15 +1114,50 @@
                             }
                         }
 
-                        // 6. Flow Documentation Annex (#sheet-documentation-annex)
+                        // 6. Flow Documentation Annex (#sheet-documentation-annex) on dedicated annex sheet(s)
                         if (docAnnex) {
-                            const targetSheet = getLastSheet();
-                            appendToSheet(targetSheet, docAnnex);
-
-                            if (docAnnex.style.display !== 'none' && isExceedingMargin(targetSheet, docAnnex) && sheetHasPriorContent(targetSheet) && continuationContainer) {
-                                if (docAnnex.parentNode) docAnnex.parentNode.removeChild(docAnnex);
+                            if (docAnnex.style.display !== 'none' && continuationContainer) {
                                 const annexSheet = addNewSheet();
-                                if (annexSheet) appendToSheet(annexSheet, docAnnex);
+                                if (annexSheet) {
+                                    appendToSheet(annexSheet, docAnnex);
+
+                                    let curDocSheet = annexSheet;
+                                    let curDocTable = docAnnex.querySelector('table');
+                                    let curDocBody = docAnnex.querySelector('#sheet-documentation-tbody');
+                                    let guardDoc = 0;
+
+                                    while (curDocTable && curDocBody && isExceedingMargin(curDocSheet, curDocTable, 4) && guardDoc++ < 25) {
+                                        const rows = Array.from(curDocBody.children).filter(r => r.tagName === 'TR');
+                                        if (rows.length <= 1) break;
+
+                                        let splitRowIdx = -1;
+                                        for (let r = 0; r < rows.length; r++) {
+                                            if (isExceedingMargin(curDocSheet, rows[r], 4)) {
+                                                splitRowIdx = r;
+                                                break;
+                                            }
+                                        }
+                                        if (splitRowIdx <= 0) break;
+
+                                        const contSheet = addNewSheet();
+                                        if (!contSheet) break;
+
+                                        const contTable = curDocTable.cloneNode(false);
+                                        contTable.classList.add('office-doc-cont-table');
+                                        const contBody = document.createElement('tbody');
+                                        for (let r = splitRowIdx; r < rows.length; r++) {
+                                            contBody.appendChild(rows[r]);
+                                        }
+                                        contTable.appendChild(contBody);
+                                        appendToSheet(contSheet, contTable);
+
+                                        curDocSheet = contSheet;
+                                        curDocTable = contTable;
+                                        curDocBody = contBody;
+                                    }
+                                }
+                            } else {
+                                appendToSheet(getLastSheet(), docAnnex);
                             }
                         }
 

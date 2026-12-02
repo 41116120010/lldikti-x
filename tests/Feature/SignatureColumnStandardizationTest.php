@@ -270,7 +270,7 @@ class SignatureColumnStandardizationTest extends TestCase
         $posNotulensi = strpos($body, 'I. NOTULENSI &amp; KESIMPULAN RAPAT');
         $posHadir = strpos($body, 'II. DAFTAR KEHADIRAN PESERTA');
         $posTtd = strpos($body, 'class="signature-block"');
-        $posLampiran = strpos($body, 'III. LAMPIRAN FOTO DOKUMENTASI KEGIATAN');
+        $posLampiran = strpos($body, 'III. LAMPIRAN DOKUMENTASI');
 
         foreach ([$posNotulensi, $posHadir, $posTtd] as $pos) {
             $this->assertNotFalse($pos, 'Setiap bagian konten harus ditemukan pada dokumen ekspor.');

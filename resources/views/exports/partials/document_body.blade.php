@@ -278,7 +278,7 @@
 </div>
 @endif
 
-<!-- Seksi III: Lampiran Foto Dokumentasi Kegiatan (Annex Resmi) -->
+<!-- Seksi III: Lampiran Dokumentasi (Annex Resmi) -->
 <!-- Lampiran selalu dimulai di halaman baru. Lampiran adalah bahan
      pendukung, bukan bagian dari naskah; bila ia berbagi halaman dengan blok
      tanda tangan, halaman terakhir terlihat setengah kosong dan terpisah dari
@@ -288,8 +288,8 @@
      garis itu hanya menjadi garis yatim yang melayang di atas. -->
 @if(($config['show_documentation'] ?? true) && count($documentations) > 0)
 <div class="sheet-documentation-annex" style="page-break-before: always; break-before: page; margin: 0; padding: 0; border: none; page-break-inside: avoid; break-inside: avoid;">
-    <div class="section-title" style="font-size: {{ DocumentLayout::SECTION_SIZE_PT }}pt; font-weight: bold; margin-bottom: {{ DocumentLayout::BLOCK_GAP_BOTTOM_PT }}pt; text-transform: uppercase; font-family: {{ DocumentLayout::BODY_FONT_CSS }}; text-align: center; page-break-after: avoid; break-after: avoid;">
-        III. LAMPIRAN FOTO DOKUMENTASI KEGIATAN
+    <div class="section-title" style="font-size: {{ DocumentLayout::SECTION_SIZE_PT }}pt; font-weight: bold; margin: 0 0 {{ DocumentLayout::SECTION_GAP_BOTTOM_PT }}pt 0; text-transform: uppercase; font-family: {{ DocumentLayout::BODY_FONT_CSS }}; text-align: left; page-break-after: avoid; break-after: avoid;">
+        III. LAMPIRAN DOKUMENTASI
     </div>
     <table width="100%" border="0" cellspacing="0" cellpadding="4" style="width: 100%; border-collapse: collapse;">
         @foreach($documentations->chunk(2) as $docRow)

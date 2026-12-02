@@ -724,9 +724,9 @@ class DocxExportService
             return;
         }
 
-        $heading = $this->style(DocumentLayout::BODY_SIZE_PT, true, null, 'center', false, 0, null, false, null, 8, true);
+        $heading = $this->style(DocumentLayout::BODY_SIZE_PT, true, null, null, false, 0, null, false, null, 4, true);
         $heading[1]['pageBreakBefore'] = true;
-        $section->addText($this->plain('III. LAMPIRAN FOTO DOKUMENTASI KEGIATAN'), ...$heading);
+        $section->addText($this->plain('III. LAMPIRAN DOKUMENTASI'), ...$heading);
 
         $totalTwips = DocumentLayout::cmToTwips(DocumentLayout::contentWidthCm());
         $colTwipsList = [

@@ -830,9 +830,9 @@
                     </div>
 
                     <!-- Lampiran Bersih Foto Dokumentasi pada Lembar Cetak (Selalu ada di DOM agar sinkronisasi live berfungsi) -->
-                    <div id="sheet-documentation-annex" class="sheet-documentation-annex" style="margin-top: 10pt; padding-top: 8pt; border-top: 1.5px solid #000; {{ ($documentations->count() > 0 && ($config['show_documentation'] ?? true)) ? '' : 'display: none;' }}">
-                        <div style="font-size: {{ \App\Support\DocumentLayout::SECTION_SIZE_PT }}pt; font-weight: bold; margin-bottom: {{ \App\Support\DocumentLayout::BLOCK_GAP_BOTTOM_PT }}pt; text-transform: uppercase; font-family: Arial, Helvetica, sans-serif; text-align: center;">
-                            III. LAMPIRAN FOTO DOKUMENTASI KEGIATAN
+                    <div id="sheet-documentation-annex" class="sheet-documentation-annex" style="page-break-before: always; break-before: page; margin: 0; padding: 0; border: none; {{ ($documentations->count() > 0 && ($config['show_documentation'] ?? true)) ? '' : 'display: none;' }}">
+                        <div class="section-title" style="font-size: {{ \App\Support\DocumentLayout::SECTION_SIZE_PT }}pt; font-weight: bold; margin: 0 0 {{ \App\Support\DocumentLayout::SECTION_GAP_BOTTOM_PT }}pt 0; text-transform: uppercase; font-family: Arial, Helvetica, sans-serif; text-align: left;">
+                            III. LAMPIRAN DOKUMENTASI
                         </div>
                         <table width="100%" border="0" cellspacing="0" cellpadding="4" style="width: 100%; border-collapse: collapse;">
                             <tbody id="sheet-documentation-tbody">
@@ -1393,7 +1393,7 @@
                         </div>
                             <div class="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl">
                                 <div>
-                                    <div class="font-bold text-slate-900">Seksi III: Lampiran Foto Dokumentasi Kegiatan</div>
+                                    <div class="font-bold text-slate-900">Seksi III: Lampiran Dokumentasi</div>
                                     <div class="text-[11px] text-slate-500">Melampirkan galeri foto kegiatan rapat yang diunggah ke dokumen</div>
                                 </div>
                                 <label class="relative inline-flex items-center cursor-pointer">
@@ -1709,6 +1709,7 @@
     }
 
     function rebuildSheetDocumentationAnnex() {
+        document.querySelectorAll('.office-doc-cont-table').forEach(el => el.remove());
         const tbody = document.getElementById('sheet-documentation-tbody');
         const annex = document.getElementById('sheet-documentation-annex');
         const modal = document.getElementById('modal-notulen-document-config');

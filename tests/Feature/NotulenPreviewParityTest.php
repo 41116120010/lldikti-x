@@ -201,7 +201,7 @@ class NotulenPreviewParityTest extends TestCase
     private function sectionOrder(string $html): array
     {
         preg_match_all(
-            '/\b(I{1,3})\. (NOTULENSI|DAFTAR KEHADIRAN|LAMPIRAN FOTO)\b/',
+            '/\b(I{1,3})\. (NOTULENSI|DAFTAR KEHADIRAN|LAMPIRAN DOKUMENTASI)\b/',
             $html,
             $matches,
             PREG_OFFSET_CAPTURE | PREG_SET_ORDER
