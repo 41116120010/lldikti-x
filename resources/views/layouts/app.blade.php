@@ -390,7 +390,7 @@
                     <span class="font-bold text-slate-800">&copy; {{ date('Y') }} SIPERAPAT - Lembaga Layanan Pendidikan Tinggi (LLDIKTI) Wilayah X.</span>
                 </div>
                 <div class="text-[11px] text-slate-600 font-mono font-bold">
-                    <span>v2.2</span>
+                    <span>v2.8</span>
                 </div>
             </footer>
         </section>
