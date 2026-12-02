@@ -191,4 +191,26 @@ class ApiNotulenEditorTest extends TestCase
         $this->assertTrue((bool) $fresh->resolved_report_config['show_footer_note']);
         $this->assertSame('Catatan resmi dari mobile', $fresh->resolved_report_config['footer_note']);
     }
+
+    public function test_image_only_kesimpulan_and_notulensi_preserve_img_in_detail_api_response(): void
+    {
+        $imgPath = "/storage/agendas/{$this->agenda->id}/notulen_images/sample_chart.jpg";
+
+        $this->actingAs($this->notulis, 'sanctum')
+            ->putJson("/api/v1/agendas/{$this->agenda->id}/notulen", [
+                'notulensi' => '<p><img src="'.$imgPath.'" alt="Grafik Utama"></p>',
+                'kesimpulan' => '<ul><li><img src="'.$imgPath.'" alt="Bagan Kesimpulan"></li></ul>',
+            ])
+            ->assertOk();
+
+        $detail = $this->actingAs($this->notulis, 'sanctum')
+            ->getJson("/api/v1/agendas/{$this->agenda->id}");
+
+        $detail->assertOk()
+            ->assertJsonPath('data.has_notulensi', true);
+
+        $this->assertStringContainsString('<img', (string) $detail->json('data.notulensi_html'));
+        $this->assertStringContainsString('<img', (string) $detail->json('data.kesimpulan_html'));
+        $this->assertStringContainsString($imgPath, (string) $detail->json('data.kesimpulan_html'));
+    }
 }

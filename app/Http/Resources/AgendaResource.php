@@ -43,7 +43,8 @@ class AgendaResource extends JsonResource
     public function toArray(Request $request): array
     {
         $currentUser = $request->user();
-        $hasNotulensi = ! empty(trim(strip_tags((string) $this->notulensi)));
+        $hasNotulensi = ! empty(trim(strip_tags((string) $this->notulensi)))
+            || str_contains((string) $this->notulensi, '<img');
         $isEligible = $currentUser ? $this->isUserEligible($currentUser) : false;
 
         // Resolve the current user's attendance ONCE to avoid firing duplicate
