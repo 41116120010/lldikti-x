@@ -75,6 +75,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/agendas/{agenda}/participants', [AgendaController::class, 'addParticipants'])->name('api.v1.agendas.participants.store');
         Route::get('/agendas/{agenda}/notulen', [AgendaController::class, 'notulen'])->name('api.v1.agendas.notulen.show');
         Route::match(['PUT', 'POST'], '/agendas/{agenda}/notulen', [AgendaController::class, 'updateNotulen'])->name('api.v1.agendas.notulen');
+        Route::post('/agendas/{agenda}/notulen-images', [AgendaController::class, 'uploadNotulenImage'])->name('api.v1.agendas.notulen-images.store');
+        Route::post('/agendas/{agenda}/notulen/preview-html', [AgendaController::class, 'previewNotulenHtml'])->name('api.v1.agendas.notulen.preview-html');
         Route::post('/agendas/{agenda}/documentations', [AgendaController::class, 'uploadDocumentation'])->name('api.v1.agendas.documentations.store');
         Route::delete('/agendas/{agenda}/documentations/{documentation}', [AgendaController::class, 'deleteDocumentation'])->name('api.v1.agendas.documentations.destroy');
 

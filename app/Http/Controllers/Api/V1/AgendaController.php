@@ -10,17 +10,22 @@ use App\Http\Requests\Agenda\UpdateAgendaStatusRequest;
 use App\Http\Requests\Agenda\UpdateMinutesRequest;
 use App\Http\Requests\Agenda\UpdateRolesRequest;
 use App\Http\Requests\Agenda\UpdateSuratEdaranRequest;
+use App\Http\Requests\Agenda\UploadNotulenImageRequest;
 use App\Http\Resources\AgendaResource;
 use App\Http\Resources\AttendanceResource;
 use App\Http\Resources\DocumentationResource;
 use App\Models\Agenda;
 use App\Models\AgendaDocumentation;
 use App\Services\AgendaService;
+use App\Services\ReportConfigService;
 use App\Services\SuratEdaranService;
+use App\Services\WordExportService;
+use App\Support\Html;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -651,6 +656,90 @@ class AgendaController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Foto dokumentasi kegiatan berhasil dihapus.',
+        ]);
+    }
+
+    /**
+     * Upload an inline image embedded inside Notulensi or Kesimpulan rich text from mobile editor.
+     */
+    public function uploadNotulenImage(
+        UploadNotulenImageRequest $request,
+        Agenda $agenda,
+        AgendaService $agendaService,
+    ): JsonResponse {
+        try {
+            $uploaded = $agendaService->storeNotulenInlineImage(
+                agenda: $agenda,
+                file: $request->file('image'),
+                alt: $request->validated('alt'),
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Gambar berhasil disisipkan ke dokumen notulensi.',
+                'data' => $uploaded,
+            ], 201);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        } catch (\Throwable $e) {
+            Log::error('Gagal mengunggah gambar inline notulensi mobile API', [
+                'agenda_id' => $agenda->id,
+                'user_id' => $request->user()?->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Terjadi kesalahan saat memproses gambar notulensi.',
+            ], 500);
+        }
+    }
+
+    /**
+     * Render A4 Berita Acara HTML preview from unsaved draft minutes & temporary report_config.
+     */
+    public function previewNotulenHtml(
+        Request $request,
+        Agenda $agenda,
+        WordExportService $wordExportService,
+        ReportConfigService $reportConfigService,
+    ): JsonResponse {
+        Gate::authorize('manageMinutes', $agenda);
+
+        $validated = $request->validate([
+            'notulensi' => ['nullable', 'string'],
+            'kesimpulan' => ['nullable', 'string'],
+            'report_config' => ['nullable', 'array'],
+        ]);
+
+        $previewAgenda = clone $agenda;
+        if (array_key_exists('notulensi', $validated)) {
+            $previewAgenda->notulensi = Html::sanitize($validated['notulensi']);
+        }
+        if (array_key_exists('kesimpulan', $validated)) {
+            $previewAgenda->kesimpulan = Html::sanitize($validated['kesimpulan']);
+        }
+
+        $configOverrides = [];
+        if (isset($validated['report_config']) && is_array($validated['report_config'])) {
+            $safeInput = $validated['report_config'];
+            unset($safeInput['reset_custom_logo'], $safeInput['custom_logo']);
+            $previewRequest = Request::create('', 'POST', $safeInput);
+            $configOverrides = $reportConfigService->extractFromRequest($previewRequest, $previewAgenda);
+        }
+
+        $viewData = $wordExportService->prepareViewData($previewAgenda, $configOverrides, 'plain');
+        $html = view('exports.word_berita_acara', $viewData)->render();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pratinjau dokumen A4 berhasil disusun.',
+            'data' => [
+                'html' => $html,
+            ],
         ]);
     }
 }
